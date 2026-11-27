@@ -72,6 +72,25 @@ void testGridCoordinatesMapToCellCenters()
     CHECK(!map.gridToWorld(0, 3).has_value());
 }
 
+void testLargeResolutionPreservesRepresentableWorldCoordinates()
+{
+    constexpr double max = std::numeric_limits<double>::max();
+    constexpr Point2D second_center{max / 2.0, max / 2.0};
+    const std::vector<CellState> cells(2, CellState::Free);
+
+    const GridMap horizontal(2, 1, max, -max, 0.0, cells);
+    CHECK(!horizontal.worldToGrid(max, 0.0).has_value());
+    CHECK(horizontal.worldMaxX() == max);
+    CHECK(horizontal.gridToWorld(1, 0) == second_center);
+    CHECK(horizontal.worldToGrid(second_center.x, second_center.y) == GridIndex{1, 0});
+
+    const GridMap vertical(1, 2, max, 0.0, -max, cells);
+    CHECK(!vertical.worldToGrid(0.0, max).has_value());
+    CHECK(vertical.worldMaxY() == max);
+    CHECK(vertical.gridToWorld(0, 1) == second_center);
+    CHECK(vertical.worldToGrid(second_center.x, second_center.y) == GridIndex{0, 1});
+}
+
 void testGridBoundsExcludeNegativeAndPastEndIndices()
 {
     const GridMap map(4, 3, 0.5, -1.0, -2.0, mapCells);
@@ -160,6 +179,7 @@ int main()
         testUpperWorldBoundsAreHalfOpen();
         testNonfiniteWorldCoordinatesAreOutside();
         testGridCoordinatesMapToCellCenters();
+        testLargeResolutionPreservesRepresentableWorldCoordinates();
         testGridBoundsExcludeNegativeAndPastEndIndices();
         testCellAccessUsesRowMajorLayout();
         testCellAccessThrowsForOutsideIndices();

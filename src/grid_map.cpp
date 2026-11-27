@@ -50,12 +50,12 @@ GridMap::GridMap(std::size_t width, std::size_t height, double resolution,
 
 double GridMap::worldMaxX() const noexcept
 {
-    return origin_x_ + static_cast<double>(width_) * resolution_;
+    return std::fma(static_cast<double>(width_), resolution_, origin_x_);
 }
 
 double GridMap::worldMaxY() const noexcept
 {
-    return origin_y_ + static_cast<double>(height_) * resolution_;
+    return std::fma(static_cast<double>(height_), resolution_, origin_y_);
 }
 
 bool GridMap::isInside(int x, int y) const noexcept
@@ -85,8 +85,8 @@ std::optional<Point2D> GridMap::gridToWorld(int x, int y) const noexcept
     if (!isInside(x, y)) {
         return std::nullopt;
     }
-    return Point2D{origin_x_ + (static_cast<double>(x) + 0.5) * resolution_,
-                   origin_y_ + (static_cast<double>(y) + 0.5) * resolution_};
+    return Point2D{std::fma(static_cast<double>(x) + 0.5, resolution_, origin_x_),
+                   std::fma(static_cast<double>(y) + 0.5, resolution_, origin_y_)};
 }
 
 CellState GridMap::cell(int x, int y) const
