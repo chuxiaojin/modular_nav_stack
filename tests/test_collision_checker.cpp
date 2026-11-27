@@ -100,6 +100,17 @@ void testLastOccupiedCellReachesPublishedUpperBound()
     CHECK(CollisionChecker(occupied_map, small, true, 0.0).isPoseCollision(pose));
 }
 
+void testFootprintMustFitWhenPublishedUpperBoundOverflows()
+{
+    const GridMap map(2, 2, 1e308, 0.0, 0.0, std::vector<CellState>(4, CellState::Free));
+    const VehicleModel long_vehicle{1e308, 1.0, 0.0, 0.0, 0.5};
+    const CollisionChecker checker(map, long_vehicle, true, 0.0);
+    // The map ends at 2e308 on both axes. The nose reaches 2.5e308.
+    CHECK(checker.isPoseCollision({1.5e308, 5e307, 0.0}));
+    CHECK(checker.isPoseCollision({5e307, 1.5e308, kPi / 2.0}));
+    CHECK(!checker.isPoseCollision({5e307, 5e307, 0.0}));
+}
+
 void testContactAtRepresentableDecimalGridLines()
 {
     // Both the internal line at index 10 and the upper map edge at index 20
@@ -203,6 +214,7 @@ int main()
         testEntireFootprintMustFitInsideHalfOpenMap();
         testShiftedDecimalGridUsesPublishedUpperBounds();
         testLastOccupiedCellReachesPublishedUpperBound();
+        testFootprintMustFitWhenPublishedUpperBoundOverflows();
         testContactAtRepresentableDecimalGridLines();
         testTranslatedMapPreservesSmallFootprintOverhang();
         testTranslatedMapRetainsOccupiedCellWidth();

@@ -128,8 +128,8 @@ bool CollisionChecker::isPoseCollision(const Pose2D& pose) const
     const GridAxis grid_y{static_cast<long double>(map_.originY()) - pose.y,
                           static_cast<long double>(map_.worldMaxY()) - pose.y,
                           map_.resolution(), map_.height()};
-    if (world_x.min < grid_x.origin_from_axle || world_x.max >= grid_x.end_from_axle ||
-        world_y.min < grid_y.origin_from_axle || world_y.max >= grid_y.end_from_axle) {
+    if (world_x.min < grid_x.origin_from_axle || world_x.max >= grid_x.edge(grid_x.size) ||
+        world_y.min < grid_y.origin_from_axle || world_y.max >= grid_y.edge(grid_y.size)) {
         return true;
     }
 
