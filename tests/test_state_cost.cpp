@@ -72,6 +72,57 @@ void testYawBinsNearTheMidpoint()
     CHECK(odd_bins.makeKey({0.1, 0.1, kPi / 2}, forward, 0) == StateKey{0, 0, 2, forward, 0});
 }
 
+void testInteriorYawBoundaryWithEvenBins()
+{
+    const GridMap map(1, 1, 1.0, 0.0, 0.0, {CellState::Free});
+    const StateDiscretizer discretizer(map, 50);
+    // The boundary is exactly one fifth of a turn above -pi.
+    constexpr double yaw = -3.0 * (kPi / 5.0);
+    CHECK(discretizer.makeKey({0.1, 0.1, yaw}, forward, 0) == StateKey{0, 0, 10, forward, 0});
+    CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(yaw, -kPi)}, forward, 0) ==
+          StateKey{0, 0, 9, forward, 0});
+    CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(yaw, kPi)}, forward, 0) ==
+          StateKey{0, 0, 10, forward, 0});
+}
+
+void testInteriorYawBoundaryWithOddBins()
+{
+    const GridMap map(1, 1, 1.0, 0.0, 0.0, {CellState::Free});
+    const StateDiscretizer discretizer(map, 25);
+    constexpr double yaw = -3.0 * (kPi / 5.0);
+    CHECK(discretizer.makeKey({0.1, 0.1, yaw}, forward, 0) == StateKey{0, 0, 5, forward, 0});
+    CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(yaw, -kPi)}, forward, 0) ==
+          StateKey{0, 0, 4, forward, 0});
+    CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(yaw, kPi)}, forward, 0) ==
+          StateKey{0, 0, 5, forward, 0});
+}
+
+void testInteriorYawBoundaryWithLargeBinCount()
+{
+    const GridMap map(1, 1, 1.0, 0.0, 0.0, {CellState::Free});
+    const StateDiscretizer discretizer(map, 1506083912);
+    // Minus pi/2 is exactly one quarter of a turn above -pi.
+    constexpr double yaw = -kPi / 2;
+    CHECK(discretizer.makeKey({0.1, 0.1, yaw}, forward, 0) ==
+          StateKey{0, 0, 376520978, forward, 0});
+    CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(yaw, -kPi)}, forward, 0) ==
+          StateKey{0, 0, 376520977, forward, 0});
+    CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(yaw, kPi)}, forward, 0) ==
+          StateKey{0, 0, 376520978, forward, 0});
+}
+
+void testYawJustBelowLargeBinBoundary()
+{
+    const GridMap map(1, 1, 1.0, 0.0, 0.0, {CellState::Free});
+    const StateDiscretizer discretizer(map, 2109729265);
+    // The exact scaled heading is just below edge 788890897.
+    constexpr double yaw = -0x1.9590f8af7c6e5p-1;
+    CHECK(discretizer.makeKey({0.1, 0.1, yaw}, forward, 0) ==
+          StateKey{0, 0, 788890896, forward, 0});
+    CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(yaw, kPi)}, forward, 0) ==
+          StateKey{0, 0, 788890897, forward, 0});
+}
+
 void testActionHistoryDistinguishesKeys()
 {
     const GridMap map(1, 1, 1.0, 0.0, 0.0, {CellState::Free});
@@ -235,7 +286,11 @@ int main()
 {
     int status = EXIT_SUCCESS;
     for (const auto test : {testYawBinsWrapAtPi, testPositionBinsFollowMapCells,
-                           testYawBinsNearTheMidpoint, testActionHistoryDistinguishesKeys,
+                           testYawBinsNearTheMidpoint, testInteriorYawBoundaryWithEvenBins,
+                           testInteriorYawBoundaryWithOddBins,
+                           testInteriorYawBoundaryWithLargeBinCount,
+                           testYawJustBelowLargeBinBoundary,
+                           testActionHistoryDistinguishesKeys,
                            testYawBinCountMustFitStateKey, testInitialStraightCost,
                            testFullSteeringAndGearChangeCost,
                            testSquaredSteeringAndIndependentHistoryTerms,
