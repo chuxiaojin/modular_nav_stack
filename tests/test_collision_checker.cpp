@@ -58,10 +58,46 @@ void testEntireFootprintMustFitInsideHalfOpenMap()
 {
     const auto map = singleCellMap(CellState::Free);
     const CollisionChecker checker(map, vehicle, true, 0.0);
-    CHECK(!checker.isPoseCollision({0.25, 0.5, 0.0}));
-    CHECK(checker.isPoseCollision({0.125, 0.5, 0.0}));
+    CHECK(!checker.isPoseCollision({0.25, 6.0, 0.0}));
+    CHECK(!checker.isPoseCollision({6.0, 0.5, 0.0}));
+    CHECK(checker.isPoseCollision({0.125, 6.0, 0.0}));
+    CHECK(checker.isPoseCollision({6.0, 0.25, 0.0}));
     CHECK(checker.isPoseCollision({10.5, 6.0, 0.0}));
     CHECK(checker.isPoseCollision({6.0, 11.75, 0.0}));
+}
+
+void testShiftedDecimalGridUsesPublishedUpperBounds()
+{
+    const std::vector<CellState> cells(10 * 10, CellState::Free);
+    const VehicleModel small{0.25, 0.125, 0.0, 0.125, 0.5};
+
+    const GridMap right_shifted(10, 10, 0.1, -1.0, 0.0, cells);
+    const CollisionChecker right_checker(right_shifted, small, true, 0.0);
+    // The front reaches x=0, inside the published right edge just above zero.
+    CHECK(!right_checker.isPoseCollision({-0.25, 0.5, 0.0}));
+    CHECK(right_checker.isPoseCollision({-0.25 + right_shifted.worldMaxX(), 0.5, 0.0}));
+
+    const GridMap top_shifted(10, 10, 0.1, 0.0, -1.0, cells);
+    const CollisionChecker top_checker(top_shifted, small, true, 0.0);
+    CHECK(!top_checker.isPoseCollision({0.5, -0.0625, 0.0}));
+    CHECK(top_checker.isPoseCollision({0.5, -0.0625 + top_shifted.worldMaxY(), 0.0}));
+}
+
+void testLastOccupiedCellReachesPublishedUpperBound()
+{
+    const std::vector<CellState> free_cells(10 * 10, CellState::Free);
+    auto occupied_cells = free_cells;
+    occupied_cells[5 * 10 + 9] = CellState::Occupied;
+    const GridMap free_map(10, 10, 0.1, -1.0, 0.0, free_cells);
+    const GridMap occupied_map(10, 10, 0.1, -1.0, 0.0, occupied_cells);
+
+    // The whole footprint is in the part of the last column above x=0.
+    constexpr double length = 0x1p-56;
+    const VehicleModel small{length, 0.125, 0.0, 0.0, 0.5};
+    const Pose2D pose{length, 0.55, 0.0};
+    CHECK(occupied_map.worldToGrid(pose.x, pose.y) == GridIndex{9, 5});
+    CHECK(!CollisionChecker(free_map, small, true, 0.0).isPoseCollision(pose));
+    CHECK(CollisionChecker(occupied_map, small, true, 0.0).isPoseCollision(pose));
 }
 
 void testContactAtRepresentableDecimalGridLines()
@@ -165,6 +201,8 @@ int main()
         testRotatedRectangleCanOverlapOrMissAnObstacleInsideItsWorldBounds();
         testTouchingObstacleEdgesAndCornersOnShiftedGrid();
         testEntireFootprintMustFitInsideHalfOpenMap();
+        testShiftedDecimalGridUsesPublishedUpperBounds();
+        testLastOccupiedCellReachesPublishedUpperBound();
         testContactAtRepresentableDecimalGridLines();
         testTranslatedMapPreservesSmallFootprintOverhang();
         testTranslatedMapRetainsOccupiedCellWidth();

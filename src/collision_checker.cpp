@@ -62,11 +62,16 @@ std::size_t firstMatchingCell(std::size_t size, Predicate matches)
 
 struct GridAxis {
     long double origin_from_axle;
+    long double end_from_axle;
     double resolution;
     std::size_t size;
 
     long double edge(std::size_t index) const
     {
+        // The last cell reaches the published bound when it is representable.
+        if (index == size && std::isfinite(end_from_axle)) {
+            return end_from_axle;
+        }
         // Round grid offsets at map precision before translating them. Keeping the
         // translation relative to the axle preserves small cells at large origins.
         const double offset = static_cast<double>(index) * resolution;
@@ -118,15 +123,13 @@ bool CollisionChecker::isPoseCollision(const Pose2D& pose) const
     const auto world_x = projectCorners(rotated_corners, {1, 0});
     const auto world_y = projectCorners(rotated_corners, {0, 1});
     const GridAxis grid_x{static_cast<long double>(map_.originX()) - pose.x,
+                          static_cast<long double>(map_.worldMaxX()) - pose.x,
                           map_.resolution(), map_.width()};
     const GridAxis grid_y{static_cast<long double>(map_.originY()) - pose.y,
+                          static_cast<long double>(map_.worldMaxY()) - pose.y,
                           map_.resolution(), map_.height()};
-    const auto right_edge = std::min(grid_x.edge(grid_x.size),
-                                     static_cast<long double>(map_.worldMaxX()) - pose.x);
-    const auto top_edge = std::min(grid_y.edge(grid_y.size),
-                                   static_cast<long double>(map_.worldMaxY()) - pose.y);
-    if (world_x.min < grid_x.edge(0) || world_x.max >= right_edge ||
-        world_y.min < grid_y.edge(0) || world_y.max >= top_edge) {
+    if (world_x.min < grid_x.origin_from_axle || world_x.max >= grid_x.end_from_axle ||
+        world_y.min < grid_y.origin_from_axle || world_y.max >= grid_y.end_from_axle) {
         return true;
     }
 
