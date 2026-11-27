@@ -6,6 +6,7 @@ add_library(hybrid_astar
     src/collision_checker.cpp
     src/cost_function.cpp
     src/grid_map.cpp
+    src/heuristic.cpp
     src/motion_model.cpp
     src/planner_config.cpp
     src/state_discretizer.cpp
@@ -30,5 +31,6 @@ if(BUILD_TESTING)
     add_hybrid_astar_test(motion_model tests/test_motion_model.cpp)
     add_hybrid_astar_test(collision_checker tests/test_collision_checker.cpp)
     add_hybrid_astar_test(state_cost tests/test_state_cost.cpp)
+    add_hybrid_astar_test(heuristic tests/test_heuristic.cpp)
     add_test(NAME basic_demo_runs COMMAND basic_demo)
 endif()
