@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 project(HybridAStar LANGUAGES CXX)
 
 add_library(hybrid_astar
+    src/collision_checker.cpp
     src/grid_map.cpp
     src/motion_model.cpp
     src/planner_config.cpp
@@ -25,5 +26,6 @@ if(BUILD_TESTING)
     add_hybrid_astar_test(types_config tests/test_types_config.cpp)
     add_hybrid_astar_test(grid_map tests/test_grid_map.cpp)
     add_hybrid_astar_test(motion_model tests/test_motion_model.cpp)
+    add_hybrid_astar_test(collision_checker tests/test_collision_checker.cpp)
     add_test(NAME basic_demo_runs COMMAND basic_demo)
 endif()

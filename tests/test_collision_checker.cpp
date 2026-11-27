@@ -1,0 +1,176 @@
+#include "hybrid_astar/collision_checker.hpp"
+#include "hybrid_astar/math_utils.hpp"
+#include "test_support.hpp"
+
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+using namespace hybrid_astar;
+
+constexpr VehicleModel vehicle{1.0, 1.0, 0.5, 0.25, 0.6};
+
+GridMap singleCellMap(CellState state = CellState::Occupied,
+                      double resolution = 1.0, double origin = 0.0)
+{
+    std::vector<CellState> cells(12 * 12, CellState::Free);
+    cells[4 * 12 + 4] = state;
+    return GridMap(12, 12, resolution, origin, origin, cells);
+}
+
+void testFrontCornerCanCollideWhileRearAxleIsFree()
+{
+    const auto map = singleCellMap();
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    CHECK(!checker.isPoseCollision({2.0, 3.6, 0.0}));
+    // The front left corner reaches (4.5, 4.1) inside the obstacle.
+    CHECK(map.worldToGrid(3.0, 3.6) == GridIndex{3, 3});
+    CHECK(map.cell(3, 3) == CellState::Free);
+    CHECK(checker.isPoseCollision({3.0, 3.6, 0.0}));
+}
+
+void testRotatedRectangleCanOverlapOrMissAnObstacleInsideItsWorldBounds()
+{
+    const auto map = singleCellMap();
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    CHECK(checker.isPoseCollision({3.5, 3.5, kPi / 4.0}));
+    // Both front corners extend past one obstacle edge, but the nose falls
+    // short along the vehicle's longitudinal axis.
+    CHECK(!checker.isPoseCollision({2.7, 2.7, kPi / 4.0}));
+    // The rightmost corner reaches x=4.01, but only above the obstacle.
+    CHECK(!checker.isPoseCollision({2.6, 4.75, kPi / 4.0}));
+}
+
+void testTouchingObstacleEdgesAndCornersOnShiftedGrid()
+{
+    // Occupied cell spans [0, 0.5] on each axis.
+    const auto map = singleCellMap(CellState::Occupied, 0.5, -2.0);
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    CHECK(checker.isPoseCollision({-1.5, 0.0, 0.0}));
+    CHECK(checker.isPoseCollision({0.75, 0.0, 0.0}));
+    CHECK(checker.isPoseCollision({0.75, 1.0, 0.0}));
+    CHECK(!checker.isPoseCollision({0.751, 1.0, 0.0}));
+}
+
+void testEntireFootprintMustFitInsideHalfOpenMap()
+{
+    const auto map = singleCellMap(CellState::Free);
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    CHECK(!checker.isPoseCollision({0.25, 0.5, 0.0}));
+    CHECK(checker.isPoseCollision({0.125, 0.5, 0.0}));
+    CHECK(checker.isPoseCollision({10.5, 6.0, 0.0}));
+    CHECK(checker.isPoseCollision({6.0, 11.75, 0.0}));
+}
+
+void testContactAtRepresentableDecimalGridLines()
+{
+    // Both the internal line at index 10 and the upper map edge at index 20
+    // round to exactly representable world coordinates with this resolution.
+    std::vector<CellState> cells(20 * 20, CellState::Free);
+    cells[5 * 20 + 10] = CellState::Occupied;
+    const GridMap map(20, 20, 0.1, 0, 0, cells);
+    const VehicleModel small{0.25, 0.125, 0, 0.125, 0.5};
+    const CollisionChecker checker(map, small, true, 0.0);
+    CHECK(checker.isPoseCollision({0.75, 0.5625, 0.0}));
+    CHECK(checker.isPoseCollision({1.75, 1.5, 0.0}));
+}
+
+void testTranslatedMapPreservesSmallFootprintOverhang()
+{
+    constexpr double origin = 1e16;
+    const auto map = singleCellMap(CellState::Free, 4.0, origin);
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    CHECK(checker.isPoseCollision({origin, origin + 4.0, 0.0}));
+    CHECK(!checker.isPoseCollision({origin + 4.0, origin + 4.0, 0.0}));
+}
+
+void testTranslatedMapRetainsOccupiedCellWidth()
+{
+    constexpr double origin = 1e16;
+    std::vector<CellState> cells(12 * 12, CellState::Free);
+    cells[4 * 12 + 3] = CellState::Occupied;
+    const GridMap map(12, 12, 1.0, origin, origin, cells);
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    // Relative to the origin, the nose reaches x=3.5 inside column 3.
+    CHECK(checker.isPoseCollision({origin + 2.0, origin + 4.0, 0.0}));
+}
+
+void testUnknownPolicyControlsOverlapAndContact()
+{
+    const auto map = singleCellMap(CellState::Unknown);
+    const Pose2D overlap{3.0, 3.6, 0.0};
+    CHECK(CollisionChecker(map, vehicle, true, 0.0).isPoseCollision(overlap));
+    CHECK(!CollisionChecker(map, vehicle, false, 0.0).isPoseCollision(overlap));
+    const Pose2D contact{2.5, 4.5, 0.0};
+    CHECK(CollisionChecker(map, vehicle, true, 0.0).isPoseCollision(contact));
+    CHECK(!CollisionChecker(map, vehicle, false, 0.0).isPoseCollision(contact));
+}
+
+void testSafetyMarginInflatesTheBody()
+{
+    const auto map = singleCellMap();
+    const Pose2D near{2.25, 4.5, 0.0};
+    CHECK(!CollisionChecker(map, vehicle, true, 0.0).isPoseCollision(near));
+    CHECK(CollisionChecker(map, vehicle, true, 0.25).isPoseCollision(near));
+}
+
+void testPrimitiveChecksInteriorAndBothEndpoints()
+{
+    const auto map = singleCellMap();
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    const Pose2D start{1.5, 4.5, 0.0};
+    const Pose2D middle{4.5, 4.5, 0.0};
+    const Pose2D end{7.5, 4.5, 0.0};
+    const auto primitive = samplePrimitive(start, Direction::Forward, 0, 6, vehicle, 3);
+    CHECK(!checker.isPoseCollision(primitive.samples.front()));
+    CHECK(!checker.isPoseCollision(primitive.samples.back()));
+    CHECK(checker.isPrimitiveCollision(primitive));
+    CHECK(checker.isPrimitiveCollision({Direction::Forward, 0, 3, {start, middle}}));
+    CHECK(checker.isPrimitiveCollision({Direction::Forward, 0, 3, {middle, end}}));
+    CHECK(!checker.isPrimitiveCollision({Direction::Forward, 0, 1, {end, {8.5, 4.5, 0.0}}}));
+}
+
+bool rejectsGeometry(const GridMap& map, const VehicleModel& model, double margin)
+{
+    try {
+        CollisionChecker checker(map, model, true, margin);
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+void testRejectsInvalidGeometryAndNonfinitePoses()
+{
+    const auto map = singleCellMap();
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(rejectsGeometry(map, vehicle, -0.1));
+    CHECK(rejectsGeometry(map, vehicle, nan));
+    auto invalid = vehicle;
+    invalid.width = nan;
+    CHECK(rejectsGeometry(map, invalid, 0.0));
+    const CollisionChecker checker(map, vehicle, true, 0.0);
+    CHECK(checker.isPoseCollision({6.0, 2.0, nan}));
+    CHECK(checker.isPoseCollision({nan, 2.0, 0.0}));
+}
+
+}  // namespace
+
+int main()
+{
+    return test_support::run([] {
+        testFrontCornerCanCollideWhileRearAxleIsFree();
+        testRotatedRectangleCanOverlapOrMissAnObstacleInsideItsWorldBounds();
+        testTouchingObstacleEdgesAndCornersOnShiftedGrid();
+        testEntireFootprintMustFitInsideHalfOpenMap();
+        testContactAtRepresentableDecimalGridLines();
+        testTranslatedMapPreservesSmallFootprintOverhang();
+        testTranslatedMapRetainsOccupiedCellWidth();
+        testUnknownPolicyControlsOverlapAndContact();
+        testSafetyMarginInflatesTheBody();
+        testPrimitiveChecksInteriorAndBothEndpoints();
+        testRejectsInvalidGeometryAndNonfinitePoses();
+    });
+}
