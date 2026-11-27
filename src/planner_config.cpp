@@ -1,11 +1,16 @@
 #include "hybrid_astar/planner_config.hpp"
 
+#include <limits>
+
 namespace hybrid_astar {
 
 std::optional<std::string> validatePlannerConfig(const PlannerConfig& config)
 {
     if (config.theta_bins == 0) {
         return "theta_bins must be positive";
+    }
+    if (config.theta_bins > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return "theta_bins must fit in an int";
     }
     if (config.steering_fractions.empty()) {
         return "steering_fractions must contain at least one value";

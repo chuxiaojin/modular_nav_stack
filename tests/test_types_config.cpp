@@ -97,6 +97,11 @@ void testInvalidDiscretization()
     config.theta_bins = 0;
     CHECK(validatePlannerConfig(config).has_value());
 
+    config.theta_bins = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    CHECK(!validatePlannerConfig(config).has_value());
+    ++config.theta_bins;
+    CHECK(validatePlannerConfig(config).has_value());
+
     config = PlannerConfig{};
     config.steering_fractions.clear();
     CHECK(validatePlannerConfig(config).has_value());

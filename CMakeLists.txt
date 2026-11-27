@@ -4,9 +4,11 @@ project(HybridAStar LANGUAGES CXX)
 
 add_library(hybrid_astar
     src/collision_checker.cpp
+    src/cost_function.cpp
     src/grid_map.cpp
     src/motion_model.cpp
     src/planner_config.cpp
+    src/state_discretizer.cpp
     src/vehicle_model.cpp
 )
 target_include_directories(hybrid_astar PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -27,5 +29,6 @@ if(BUILD_TESTING)
     add_hybrid_astar_test(grid_map tests/test_grid_map.cpp)
     add_hybrid_astar_test(motion_model tests/test_motion_model.cpp)
     add_hybrid_astar_test(collision_checker tests/test_collision_checker.cpp)
+    add_hybrid_astar_test(state_cost tests/test_state_cost.cpp)
     add_test(NAME basic_demo_runs COMMAND basic_demo)
 endif()
