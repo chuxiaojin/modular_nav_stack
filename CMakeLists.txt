@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 
 project(HybridAStar LANGUAGES CXX)
 
-add_library(hybrid_astar src/planner_config.cpp)
+add_library(hybrid_astar src/grid_map.cpp src/planner_config.cpp)
 target_include_directories(hybrid_astar PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(hybrid_astar PUBLIC cxx_std_17)
 
@@ -18,5 +18,6 @@ if(BUILD_TESTING)
     endfunction()
 
     add_hybrid_astar_test(types_config tests/test_types_config.cpp)
+    add_hybrid_astar_test(grid_map tests/test_grid_map.cpp)
     add_test(NAME basic_demo_runs COMMAND basic_demo)
 endif()
