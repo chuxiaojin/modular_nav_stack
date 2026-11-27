@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -20,12 +21,12 @@ constexpr double max_steer = vehicle.max_steering_angle;
 constexpr auto forward = Direction::Forward;
 constexpr auto reverse = Direction::Reverse;
 
-template <typename Function>
-bool throwsInvalidArgument(Function function)
+template <typename Exception = std::invalid_argument, typename Function>
+bool throwsAs(Function function)
 {
     try {
         function();
-    } catch (const std::invalid_argument&) {
+    } catch (const Exception&) {
         return true;
     }
     return false;
@@ -56,11 +57,19 @@ void testPositionBinsFollowMapCells()
     CHECK(!discretizer.makeKey({0.2, 3.5, 0.0}, forward, 0));
 }
 
-void testZeroYawIsTheMidpointBin()
+void testYawBinsNearTheMidpoint()
 {
     const GridMap map(1, 1, 1.0, 0.0, 0.0, {CellState::Free});
-    const StateDiscretizer discretizer(map, 50);
-    CHECK(discretizer.makeKey({0.1, 0.1, 0.0}, forward, 0) == StateKey{0, 0, 25, forward, 0});
+    const StateDiscretizer even_bins(map, 50);
+    CHECK(even_bins.makeKey({0.1, 0.1, 0.0}, forward, 0) == StateKey{0, 0, 25, forward, 0});
+    CHECK(even_bins.makeKey({0.1, 0.1, -1e-16}, forward, 0) == StateKey{0, 0, 24, forward, 0});
+    CHECK(even_bins.makeKey({0.1, 0.1, 1e-16}, forward, 0) == StateKey{0, 0, 25, forward, 0});
+
+    const StateDiscretizer odd_bins(map, 3);
+    CHECK(odd_bins.makeKey({0.1, 0.1, -1e-16}, forward, 0) == StateKey{0, 0, 1, forward, 0});
+    CHECK(odd_bins.makeKey({0.1, 0.1, 1e-16}, forward, 0) == StateKey{0, 0, 1, forward, 0});
+    CHECK(odd_bins.makeKey({0.1, 0.1, -kPi / 2}, forward, 0) == StateKey{0, 0, 0, forward, 0});
+    CHECK(odd_bins.makeKey({0.1, 0.1, kPi / 2}, forward, 0) == StateKey{0, 0, 2, forward, 0});
 }
 
 void testActionHistoryDistinguishesKeys()
@@ -84,8 +93,8 @@ void testYawBinCountMustFitStateKey()
 {
     const GridMap map(1, 1, 1.0, 0.0, 0.0, {CellState::Free});
     constexpr auto max_bins = static_cast<std::size_t>(std::numeric_limits<int>::max());
-    CHECK(throwsInvalidArgument([&] { StateDiscretizer(map, 0); }));
-    CHECK(throwsInvalidArgument([&] { StateDiscretizer(map, max_bins + 1); }));
+    CHECK(throwsAs([&] { StateDiscretizer(map, 0); }));
+    CHECK(throwsAs([&] { StateDiscretizer(map, max_bins + 1); }));
 
     const StateDiscretizer discretizer(map, max_bins);
     CHECK(discretizer.makeKey({0.1, 0.1, std::nextafter(kPi, 0.0)}, forward, 0) ==
@@ -132,7 +141,7 @@ void testInvalidCostWeightsAreRejected()
                                std::numeric_limits<double>::quiet_NaN()}) {
             auto weights = PlannerConfig{}.cost_weights;
             weights.*field = invalid;
-            CHECK(throwsInvalidArgument([&] {
+            CHECK(throwsAs([&] {
                 transitionCost(1, forward, 0, std::nullopt, std::nullopt, vehicle, weights);
             }));
         }
@@ -146,7 +155,7 @@ void testInvalidSteeringLimitIsRejected()
                            std::numeric_limits<double>::quiet_NaN()}) {
         auto invalid_vehicle = vehicle;
         invalid_vehicle.max_steering_angle = invalid;
-        CHECK(throwsInvalidArgument([&] {
+        CHECK(throwsAs([&] {
             transitionCost(1, forward, 0, std::nullopt, std::nullopt, invalid_vehicle, weights);
         }));
     }
@@ -156,27 +165,89 @@ void testCurrentDirectionMustBeAMotionDirection()
 {
     const auto weights = PlannerConfig{}.cost_weights;
     for (auto invalid : {Direction::None, static_cast<Direction>(2)}) {
-        CHECK(throwsInvalidArgument([&] {
+        CHECK(throwsAs([&] {
             transitionCost(1, invalid, 0, std::nullopt, std::nullopt, vehicle, weights);
         }));
     }
+}
+
+void testInvalidPreviousDirectionIsRejected()
+{
+    const auto weights = PlannerConfig{}.cost_weights;
+    CHECK(throwsAs([&] {
+        transitionCost(1, forward, 0, static_cast<Direction>(2), std::nullopt, vehicle, weights);
+    }));
+}
+
+void testInvalidMotionLengthIsRejected()
+{
+    const auto weights = PlannerConfig{}.cost_weights;
+    for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity(), 0.0, -1.0}) {
+        CHECK(throwsAs([&] {
+            transitionCost(invalid, forward, 0, std::nullopt, std::nullopt, vehicle, weights);
+        }));
+    }
+}
+
+void testInvalidCurrentSteeringIsRejected()
+{
+    const auto weights = PlannerConfig{}.cost_weights;
+    for (double invalid : {std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN(), 2.0 * max_steer}) {
+        CHECK(throwsAs([&] {
+            transitionCost(1, forward, invalid, std::nullopt, std::nullopt, vehicle, weights);
+        }));
+    }
+}
+
+void testInvalidPreviousSteeringIsRejected()
+{
+    const auto weights = PlannerConfig{}.cost_weights;
+    for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity(), -2.0 * max_steer}) {
+        CHECK(throwsAs([&] {
+            transitionCost(1, forward, 0, std::nullopt, invalid, vehicle, weights);
+        }));
+    }
+}
+
+void testUnrepresentableCostIsRejected()
+{
+    const CostWeights weights{std::numeric_limits<double>::max(), 0.0, 0.0, 0.0};
+    CHECK(throwsAs<std::overflow_error>([&] {
+        transitionCost(2, reverse, 0, std::nullopt, std::nullopt, vehicle, weights);
+    }));
+}
+
+void testShortMoveCanScaleDownLargeRates()
+{
+    constexpr double largest = std::numeric_limits<double>::max();
+    const CostWeights weights{largest, largest, 0.0, 0.0};
+    // Over a quarter meter, each penalty contributes one quarter of the maximum.
+    CHECK(transitionCost(0.25, reverse, max_steer, std::nullopt, std::nullopt, vehicle, weights) ==
+          largest / 2.0);
 }
 
 }  // namespace
 
 int main()
 {
-    return test_support::run([] {
-        testYawBinsWrapAtPi();
-        testPositionBinsFollowMapCells();
-        testZeroYawIsTheMidpointBin();
-        testActionHistoryDistinguishesKeys();
-        testYawBinCountMustFitStateKey();
-        testInitialStraightCost();
-        testFullSteeringAndGearChangeCost();
-        testSquaredSteeringAndIndependentHistoryTerms();
-        testInvalidCostWeightsAreRejected();
-        testInvalidSteeringLimitIsRejected();
-        testCurrentDirectionMustBeAMotionDirection();
-    });
+    int status = EXIT_SUCCESS;
+    for (const auto test : {testYawBinsWrapAtPi, testPositionBinsFollowMapCells,
+                           testYawBinsNearTheMidpoint, testActionHistoryDistinguishesKeys,
+                           testYawBinCountMustFitStateKey, testInitialStraightCost,
+                           testFullSteeringAndGearChangeCost,
+                           testSquaredSteeringAndIndependentHistoryTerms,
+                           testInvalidCostWeightsAreRejected, testInvalidSteeringLimitIsRejected,
+                           testCurrentDirectionMustBeAMotionDirection,
+                           testInvalidPreviousDirectionIsRejected,
+                           testInvalidMotionLengthIsRejected, testInvalidCurrentSteeringIsRejected,
+                           testInvalidPreviousSteeringIsRejected, testUnrepresentableCostIsRejected,
+                           testShortMoveCanScaleDownLargeRates}) {
+        if (test_support::run(test) != EXIT_SUCCESS) {
+            status = EXIT_FAILURE;
+        }
+    }
+    return status;
 }

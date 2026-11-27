@@ -28,10 +28,13 @@ std::optional<StateKey> StateDiscretizer::makeKey(const Pose2D& pose, Direction 
     }
 
     const double yaw = normalizeAngle(pose.yaw);
-    const double turn_fraction = (yaw + kPi) / (2.0 * kPi);
-    const double bin = std::floor(turn_fraction * static_cast<double>(theta_bins_));
+    const long double turn_fraction = static_cast<long double>(yaw) / (2.0L * kPi);
+    const long double bins_from_midpoint = turn_fraction * theta_bins_;
+    // Floor before adding the whole-bin offset so small negative headings keep their sign.
+    const long double half_bin_offset = theta_bins_ % 2 == 0 ? 0.0L : 0.5L;
+    const long double bin = std::floor(bins_from_midpoint + half_bin_offset) + theta_bins_ / 2;
     // A yaw just below pi can round to the upper bin boundary.
-    const int theta_bin = static_cast<int>(std::min(bin, static_cast<double>(theta_bins_ - 1)));
+    const int theta_bin = static_cast<int>(std::min(bin, static_cast<long double>(theta_bins_ - 1)));
     return StateKey{cell->x, cell->y, theta_bin, previous_direction, previous_steering_index};
 }
 
