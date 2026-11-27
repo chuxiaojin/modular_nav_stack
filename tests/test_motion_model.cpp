@@ -140,6 +140,58 @@ void testRepresentableStepWithLargeCurvatureAndFootprint()
     CHECK_NEAR(primitive.samples.back().yaw, 1.0, 1e-12);
 }
 
+void testSampleStartYawIsCanonical()
+{
+    const Pose2D start{3, 4, kPi};
+    const auto primitive = samplePrimitive(start, forward, 0, 1, vehicle, 1);
+    CHECK(primitive.samples.front() == Pose2D{3, 4, -kPi});
+    CHECK(primitive.samples.back().yaw == -kPi);
+
+    const Pose2D canonical{3, 4, -kPi};
+    CHECK(samplePrimitive(canonical, forward, 0, 1, vehicle, 1).samples.front() == canonical);
+}
+
+void testRoundedWorldStepsRespectTheMotionLimit()
+{
+    const Pose2D start{3, 0, 0};
+    const auto primitive = samplePrimitive(start, forward, 0, 0.5, vehicle, 0.1);
+    CHECK(primitive.samples.front() == start);
+    CHECK(primitive.samples.back() == Pose2D{3.5, 0, 0});
+    for (std::size_t i = 1; i < primitive.samples.size(); ++i) {
+        CHECK(primitive.samples[i].x - primitive.samples[i - 1].x <= 0.1);
+    }
+}
+
+void testUnrepresentableSamplingJumpIsRejected()
+{
+    constexpr Pose2D start{0x1p53, 0, 0};
+    CHECK(throwsAs<std::range_error>([&] { samplePrimitive(start, forward, 0, 2, vehicle, 1); }));
+}
+
+void testUnrepresentableInflatedCornerStepIsRejected()
+{
+    // Inflation places the front corners at 2^53 while the rear axle starts at zero.
+    auto long_vehicle = vehicle;
+    long_vehicle.front_overhang = 0x1p53 - 4.0;
+    CHECK(throwsAs<std::range_error>([&] {
+        samplePrimitive(origin, forward, 0, 2, long_vehicle, 1, 2);
+    }));
+}
+
+void testPropagatedCoordinateOverflowIsRejected()
+{
+    constexpr double largest = std::numeric_limits<double>::max();
+    CHECK(throwsAs<std::range_error>([&] { propagate({largest, 0, 0}, forward, 0, largest, vehicle); }));
+}
+
+void testSampleCoordinateOverflowIsRejected()
+{
+    constexpr double largest = std::numeric_limits<double>::max();
+    CHECK(throwsAs<std::range_error>([&] {
+        samplePrimitive({0, largest, kPi / 2}, forward, 0, largest, vehicle, largest);
+    }));
+}
+
 void testMotionInputValidation()
 {
     for (auto direction : {Direction::None, static_cast<Direction>(2)}) {
@@ -167,6 +219,12 @@ void testMotionInputValidation()
 int main()
 {
     return test_support::run([] {
+        testUnrepresentableInflatedCornerStepIsRejected();
+        testRoundedWorldStepsRespectTheMotionLimit();
+        testSampleCoordinateOverflowIsRejected();
+        testPropagatedCoordinateOverflowIsRejected();
+        testUnrepresentableSamplingJumpIsRejected();
+        testSampleStartYawIsCanonical();
         testVehicleValidation();
         testRearAxleFootprintAndRadius();
         testStraightAndQuarterCirclePropagation();

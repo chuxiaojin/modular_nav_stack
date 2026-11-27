@@ -14,11 +14,14 @@ struct MotionPrimitive {
 };
 
 // Arc length is positive in both directions. Steering is signed, positive to the left.
+// Returns a normalized yaw in [-pi, pi). Throws std::range_error on world-coordinate overflow.
 Pose2D propagate(const Pose2D& start, Direction direction, double steering_angle,
                  double arc_length, const VehicleModel& vehicle);
 
-// Includes the supplied start and propagated endpoint. The bound applies to all
-// points of the footprint inflated by safety_margin.
+// Includes the start with normalized yaw and the propagated endpoint. The bound
+// applies to all points of the footprint inflated by safety_margin. A rounding
+// violation triggers one extra equal subdivision. Throws std::range_error when
+// world coordinates overflow or the refined samples still exceed the bound.
 MotionPrimitive samplePrimitive(const Pose2D& start, Direction direction, double steering_angle,
                                 double arc_length, const VehicleModel& vehicle,
                                 double max_body_point_motion, double safety_margin = 0.0);

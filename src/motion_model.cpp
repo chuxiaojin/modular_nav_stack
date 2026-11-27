@@ -3,6 +3,7 @@
 #include "hybrid_astar/math_utils.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
@@ -43,8 +44,55 @@ Pose2D poseAtDistance(const Pose2D& start, long double curvature, double signed_
     // avoids subtracting nearly equal sines or cosines for tiny steering angles.
     const double chord = half_turn == 0.0 ? signed_distance
                                           : signed_distance * (std::sin(half_turn) / half_turn);
-    return {start.x + chord * std::cos(yaw + half_turn),
-            start.y + chord * std::sin(yaw + half_turn), normalizeAngle(yaw + turn)};
+    const Pose2D result{start.x + chord * std::cos(yaw + half_turn),
+                        start.y + chord * std::sin(yaw + half_turn), normalizeAngle(yaw + turn)};
+    if (!isFinite(result.x) || !isFinite(result.y)) {
+        throw std::range_error("world pose exceeds coordinate range");
+    }
+    return result;
+}
+
+std::array<Point2D, 4> worldCorners(const Pose2D& pose, const std::array<Point2D, 4>& local)
+{
+    const double cosine = std::cos(pose.yaw);
+    const double sine = std::sin(pose.yaw);
+    std::array<Point2D, 4> world;
+    for (std::size_t i = 0; i < local.size(); ++i) {
+        const auto& p = local[i];
+        world[i] = {pose.x + (p.x * cosine - p.y * sine),
+                    pose.y + (p.x * sine + p.y * cosine)};
+        if (!isFinite(world[i].x) || !isFinite(world[i].y)) {
+            throw std::range_error("world footprint exceeds coordinate range");
+        }
+    }
+    return world;
+}
+
+bool samplesRespectMotionLimit(const std::vector<Pose2D>& samples,
+                               const std::array<Point2D, 4>& local, double radius, double limit)
+{
+    auto previous_corners = worldCorners(samples.front(), local);
+    for (std::size_t i = 1; i < samples.size(); ++i) {
+        const auto& previous = samples[i - 1];
+        const auto& current = samples[i];
+        // Bound every point of the rigid body using the actual returned poses.
+        const double translation = std::hypot(current.x - previous.x, current.y - previous.y);
+        const double turn = shortestAngleDifference(current.yaw, previous.yaw);
+        const long double rotation = 2.0L * std::abs(std::sin(turn / 2.0)) * radius;
+        if (translation + rotation > limit) {
+            return false;
+        }
+        // A world-coordinate double can round a corner farther than this rigid transform.
+        const auto current_corners = worldCorners(current, local);
+        for (std::size_t j = 0; j < local.size(); ++j) {
+            if (std::hypot(current_corners[j].x - previous_corners[j].x,
+                           current_corners[j].y - previous_corners[j].y) > limit) {
+                return false;
+            }
+        }
+        previous_corners = current_corners;
+    }
+    return true;
 }
 
 }  // namespace
@@ -73,14 +121,26 @@ MotionPrimitive samplePrimitive(const Pose2D& start, Direction direction, double
         throw std::length_error("motion primitive has too many samples");
     }
     const auto count = static_cast<std::size_t>(std::max(1.0L, substeps));
-    primitive.samples.reserve(count + 1);
-    primitive.samples.push_back(start);
+    const auto corners = localFootprint(vehicle, safety_margin);
+    const Pose2D canonical_start{start.x, start.y, normalizeAngle(start.yaw)};
     const double signed_length = direction == Direction::Forward ? arc_length : -arc_length;
-    for (std::size_t i = 1; i <= count; ++i) {
-        const double fraction = static_cast<double>(i) / static_cast<double>(count);
-        primitive.samples.push_back(poseAtDistance(start, curvature, signed_length * fraction));
+    // An extra subdivision gives ordinary coordinates room for rounding at an exact limit.
+    for (const auto intervals : {count, count + 1}) {
+        if (intervals >= primitive.samples.max_size()) {
+            break;
+        }
+        primitive.samples.clear();
+        primitive.samples.reserve(intervals + 1);
+        primitive.samples.push_back(canonical_start);
+        for (std::size_t i = 1; i <= intervals; ++i) {
+            const double fraction = static_cast<double>(i) / static_cast<double>(intervals);
+            primitive.samples.push_back(poseAtDistance(canonical_start, curvature, signed_length * fraction));
+        }
+        if (samplesRespectMotionLimit(primitive.samples, corners, radius, max_body_point_motion)) {
+            return primitive;
+        }
     }
-    return primitive;
+    throw std::range_error("world coordinate precision exceeds the sampling motion limit");
 }
 
 }  // namespace hybrid_astar
