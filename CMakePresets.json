@@ -1,0 +1,30 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "ubuntu-debug",
+      "displayName": "Ubuntu Debug",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/ubuntu-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "BUILD_TESTING": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "ubuntu-debug",
+      "configurePreset": "ubuntu-debug"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "ubuntu-debug",
+      "configurePreset": "ubuntu-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
