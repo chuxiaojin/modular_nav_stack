@@ -18,7 +18,7 @@ target_include_directories(hybrid_astar PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inclu
 target_compile_features(hybrid_astar PUBLIC cxx_std_17)
 
 add_executable(basic_demo examples/basic_demo.cpp)
-target_compile_features(basic_demo PRIVATE cxx_std_17)
+target_link_libraries(basic_demo PRIVATE hybrid_astar)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -37,5 +37,9 @@ if(BUILD_TESTING)
     add_hybrid_astar_test(planner tests/test_planner.cpp)
     add_hybrid_astar_test(scenarios tests/test_scenarios.cpp)
     target_include_directories(test_planner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    add_test(NAME basic_demo_runs COMMAND basic_demo)
+    add_test(NAME basic_demo_runs COMMAND basic_demo
+        --output-dir "${CMAKE_CURRENT_BINARY_DIR}/basic-demo-output")
+    add_test(NAME demo_output COMMAND ${CMAKE_COMMAND}
+        "-DDEMO_EXECUTABLE=$<TARGET_FILE:basic_demo>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_demo_output.cmake")
 endif()
