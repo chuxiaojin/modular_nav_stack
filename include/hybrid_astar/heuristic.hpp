@@ -14,6 +14,9 @@ public:
 
     // Evaluate a finite query pose.
     virtual double estimate(const Pose2D& pose) const noexcept = 0;
+
+    // True only when the grid rules out reaching any pose in the goal-position disk.
+    virtual bool isDefinitelyDisconnected(const Pose2D&, double) const noexcept { return false; }
 };
 
 class EuclideanHeuristic final : public Heuristic {
@@ -38,8 +41,14 @@ public:
 
     double estimate(const Pose2D& pose) const noexcept override;
 
+    bool isDefinitelyDisconnected(const Pose2D& start, double position_tolerance) const noexcept override;
+
 private:
+    bool traversable(std::size_t index) const noexcept;
+
     const GridMap& map_;
+    Pose2D goal_;
+    bool unknown_is_obstacle_;
     EuclideanHeuristic euclidean_;
     std::vector<double> distances_;
 };

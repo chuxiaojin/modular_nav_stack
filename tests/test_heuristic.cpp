@@ -112,6 +112,22 @@ void testFallbackForUnreachableBlockedAndOutsideQueries()
     CHECK_NEAR(field.estimate({3, 0.5, 0}), 0.25, 1e-12);
 }
 
+void testDisconnectionRequiresTheWholeGoalDiskToBeUnreachable()
+{
+    const GridMap map(3, 1, 1, -3, 4, {CellState::Free, CellState::Unknown, CellState::Free});
+    constexpr Pose2D goal{-0.5, 4.5, 0};
+    constexpr Pose2D start{-2.5, 4.5, 0};
+    const ObstacleAwareHeuristic blocked(map, goal, true);
+    // The leftmost cell ends at -2. Its closed rectangle touches the disk at radius 1.5.
+    CHECK(blocked.isDefinitelyDisconnected(start, 1.25));
+    CHECK(!blocked.isDefinitelyDisconnected(start, 1.5));
+    CHECK(!blocked.isDefinitelyDisconnected(goal, 0.0));
+    CHECK(!blocked.isDefinitelyDisconnected({-1.5, 4.5, 0}, 0.0));
+    CHECK(!blocked.isDefinitelyDisconnected({0, 4.5, 0}, 0.0));
+    CHECK(!ObstacleAwareHeuristic(map, goal, false).isDefinitelyDisconnected(start, 0.0));
+    CHECK(!EuclideanHeuristic(goal).isDefinitelyDisconnected(start, 0.0));
+}
+
 void testReachableDetourSaturatesAtLargestDistance()
 {
     constexpr double largest = std::numeric_limits<double>::max();
@@ -166,6 +182,7 @@ int main()
                            testRejectsNonfiniteGoalComponents, testFieldFollowsGapWithoutCuttingCorners,
                            testUnknownPolicyControlsShortcutAndCorners,
                            testFallbackForUnreachableBlockedAndOutsideQueries,
+                           testDisconnectionRequiresTheWholeGoalDiskToBeUnreachable,
                            testReachableDetourSaturatesAtLargestDistance, testUnusableGoalLeavesFieldUnreachable,
                            testFactoryRejectsUnknownModeAndNonfiniteObstacleGoal}) {
         if (test_support::run(test) != EXIT_SUCCESS) {

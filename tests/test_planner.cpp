@@ -288,6 +288,41 @@ void testSealedGoalExhaustsSearch()
     CHECK(result.expanded_nodes > 0);
 }
 
+void testObstacleAwareRejectsSealedGoalBeforeExpansion()
+{
+    std::vector<CellState> cells(9 * 9, CellState::Free);
+    for (int i = 3; i <= 7; ++i) {
+        cells[3 * 9 + i] = cells[7 * 9 + i] = CellState::Occupied;
+        cells[i * 9 + 3] = cells[i * 9 + 7] = CellState::Occupied;
+    }
+    const GridMap map(9, 9, 1.0, 0, 0, cells);
+    PlannerConfig config;
+    config.heuristic_type = HeuristicType::ObstacleAware;
+    config.max_expansions = 1;
+    const auto result = HybridAStarPlanner(config, vehicle).plan(map, {1.5, 2.0, 0}, {5.5, 5.5, 0});
+    CHECK(result.status == PlanStatus::NO_PATH_FOUND);
+    CHECK(result.path.empty());
+    CHECK(result.expanded_nodes == 0);
+}
+
+void testObstacleAwareAllowsReachableGoalToleranceAcrossWall()
+{
+    std::vector<CellState> cells(16 * 16, CellState::Free);
+    for (int y = 0; y < 16; ++y) {
+        cells[y * 16 + 8] = CellState::Occupied;
+    }
+    const GridMap map(16, 16, 1.0, 0, 0, cells);
+    PlannerConfig config;
+    config.heuristic_type = HeuristicType::ObstacleAware;
+    config.position_tolerance = 4.0;
+    // The target is beyond the wall. A straight arrival at (6, 8) meets the tolerance.
+    const auto result = HybridAStarPlanner(config, vehicle).plan(map, {3, 8, 0}, {10, 8, 0});
+    CHECK(result.status == PlanStatus::SUCCESS);
+    CHECK(!result.path.empty());
+    CHECK(result.path.back().x < 8.0);
+    CHECK(result.expanded_nodes > 0);
+}
+
 void testExpansionCapAllowsExactlyOneExpansion()
 {
     PlannerConfig config;
@@ -407,7 +442,9 @@ int main()
                            testInvalidPosesPrecedeCollisionAndTimeout, testInvalidVehicleFailsBeforeEndpointChecks,
                            testInflatedFootprintOverflowIsInvalidInput, testInvalidConfigFailsBeforeImmediateSuccess,
                            testEndpointCollisionPrecedesImmediateSuccessAndTimeout,
-                           testSealedGoalExhaustsSearch, testExpansionCapAllowsExactlyOneExpansion,
+                           testSealedGoalExhaustsSearch, testObstacleAwareRejectsSealedGoalBeforeExpansion,
+                           testObstacleAwareAllowsReachableGoalToleranceAcrossWall,
+                           testExpansionCapAllowsExactlyOneExpansion,
                            testRootWithinToleranceNeedsNoExpansionBudget, testTimerExpiresBeforeFirstExpansion,
                            testMixedGearPathStatisticsUseArcLengths,
                            testInternalSamplingFailureDoesNotEscapePlan}) {

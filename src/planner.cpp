@@ -102,6 +102,10 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
 
     try {
         const auto heuristic = makeHeuristic(config_.heuristic_type, map, target, config_.unknown_is_obstacle);
+        if (!withinGoalTolerance(root, target, config_) &&
+            heuristic->isDefinitelyDisconnected(root, config_.position_tolerance)) {
+            return failure(PlanStatus::NO_PATH_FOUND, "Start is disconnected from goal region");
+        }
         detail::SearchContext context;
         context.tryRelax(*start_key, 0.0, {root, std::nullopt, 0.0, 0.0, heuristic->estimate(root)});
         while (!context.open.empty()) {

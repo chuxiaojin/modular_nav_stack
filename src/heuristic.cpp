@@ -28,15 +28,13 @@ double EuclideanHeuristic::estimate(const Pose2D& pose) const noexcept
 }
 
 ObstacleAwareHeuristic::ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, bool unknown_is_obstacle)
-    : map_(map), euclidean_(goal), distances_(map.cells().size(), std::numeric_limits<double>::infinity())
+    : map_(map), goal_(goal), unknown_is_obstacle_(unknown_is_obstacle), euclidean_(goal),
+      distances_(map.cells().size(), std::numeric_limits<double>::infinity())
 {
     const auto width = map.width();
-    const auto traversable = [&](std::size_t x, std::size_t y) {
-        const auto state = map.cells()[y * width + x];
-        return state == CellState::Free || (state == CellState::Unknown && !unknown_is_obstacle);
-    };
+    const auto can_enter = [&](std::size_t x, std::size_t y) { return traversable(y * width + x); };
     const auto target = map.worldToGrid(goal.x, goal.y);
-    if (!target || !traversable(target->x, target->y)) {
+    if (!target || !can_enter(target->x, target->y)) {
         return;
     }
 
@@ -60,11 +58,11 @@ ObstacleAwareHeuristic::ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, 
         const auto last_y = std::min(y + 1, map.height() - 1);
         for (auto ny = y == 0 ? 0 : y - 1; ny <= last_y; ++ny) {
             for (auto nx = x == 0 ? 0 : x - 1; nx <= last_x; ++nx) {
-                if ((nx == x && ny == y) || !traversable(nx, ny)) {
+                if ((nx == x && ny == y) || !can_enter(nx, ny)) {
                     continue;
                 }
                 const bool is_diagonal = nx != x && ny != y;
-                if (is_diagonal && (!traversable(nx, y) || !traversable(x, ny))) {
+                if (is_diagonal && (!can_enter(nx, y) || !can_enter(x, ny))) {
                     continue;
                 }
                 // Reserve infinity for unreachable cells even if a reachable detour overflows.
@@ -78,6 +76,48 @@ ObstacleAwareHeuristic::ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, 
             }
         }
     }
+}
+
+bool ObstacleAwareHeuristic::traversable(std::size_t index) const noexcept
+{
+    const auto state = map_.cells()[index];
+    return state == CellState::Free || (state == CellState::Unknown && !unknown_is_obstacle_);
+}
+
+bool ObstacleAwareHeuristic::isDefinitelyDisconnected(const Pose2D& start,
+                                                      double position_tolerance) const noexcept
+{
+    const auto root = map_.worldToGrid(start.x, start.y);
+    const auto target = map_.worldToGrid(goal_.x, goal_.y);
+    if (!root || !target || !std::isfinite(position_tolerance) || position_tolerance < 0.0) {
+        return false;
+    }
+    const auto width = map_.width();
+    const auto index = root->y * width + root->x;
+    if (!traversable(index) || std::isfinite(distances_[index]) ||
+        !std::isfinite(distances_[target->y * width + target->x])) {
+        return false;
+    }
+
+    // Ignore yaw. An unreachable free cell touching the tolerance disk could still
+    // contain an acceptable arrival in the start component. Include rectangle edges.
+    const auto axis_distance = [&](std::size_t cell, double origin, double goal) {
+        const long double offset = static_cast<long double>(origin) - goal;
+        const long double step = map_.resolution();
+        const long double lo = std::fma(static_cast<long double>(cell), step, offset);
+        const long double hi = std::fma(static_cast<long double>(cell + 1), step, offset);
+        return std::max({0.0L, lo, -hi});
+    };
+    for (std::size_t i = 0; i < distances_.size(); ++i) {
+        if (!std::isfinite(distances_[i]) && traversable(i)) {
+            const auto dx = axis_distance(i % width, map_.originX(), goal_.x);
+            const auto dy = axis_distance(i / width, map_.originY(), goal_.y);
+            if (std::hypot(dx, dy) <= position_tolerance) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 double ObstacleAwareHeuristic::estimate(const Pose2D& pose) const noexcept
