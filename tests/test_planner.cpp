@@ -94,6 +94,17 @@ void testRepeatableOpenMapPath()
     CHECK(repeated.expanded_nodes == result.expanded_nodes);
 }
 
+void testImmediateGoalReturnsCanonicalStartYaw()
+{
+    const HybridAStarPlanner planner(PlannerConfig{}, vehicle);
+    const auto result = planner.plan(clearMap(), {2, 2, kPi}, {2, 2, -kPi});
+    CHECK(result.status == PlanStatus::SUCCESS);
+    CHECK(result.path.size() == 1);
+    CHECK(result.path.front().x == 2.0);
+    CHECK(result.path.front().y == 2.0);
+    CHECK_NEAR(result.path.front().yaw, -kPi, 0.0);
+}
+
 void testReversePathChangesOutgoingSteeringAtBoundary()
 {
     PlannerConfig config;
@@ -181,7 +192,8 @@ int main()
     int status = EXIT_SUCCESS;
     for (const auto test : {testOpenListOrdersByFThenHThenInsertion,
                            testRelaxationReopensCheaperArrivalAndDiscardsStaleEntry,
-                           testRepeatableOpenMapPath, testReversePathChangesOutgoingSteeringAtBoundary,
+                           testRepeatableOpenMapPath, testImmediateGoalReturnsCanonicalStartYaw,
+                           testReversePathChangesOutgoingSteeringAtBoundary,
                            testEqualCostChoicesFollowConfiguredSteeringOrder, testEqualCostDirectionsPreferForward,
                            testRejectsPrimitiveThatCrossesOccupiedCell, testRejectsUnsupportedHeuristic}) {
         if (test_support::run(test) != EXIT_SUCCESS) {

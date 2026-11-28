@@ -34,7 +34,8 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
     const EuclideanHeuristic heuristic(goal);
     const CollisionChecker collision(map, vehicle_, config_.unknown_is_obstacle, config_.safety_margin);
     detail::SearchContext context;
-    context.tryRelax(*start_key, 0.0, {start, std::nullopt, 0.0, 0.0, heuristic.estimate(start)});
+    const Pose2D root{start.x, start.y, normalizeAngle(start.yaw)};
+    context.tryRelax(*start_key, 0.0, {root, std::nullopt, 0.0, 0.0, heuristic.estimate(root)});
     while (!context.open.empty()) {
         const auto current_index = context.open.top().node_index;
         context.open.pop();
