@@ -8,6 +8,8 @@ add_library(hybrid_astar
     src/grid_map.cpp
     src/heuristic.cpp
     src/motion_model.cpp
+    src/path_reconstruction.cpp
+    src/planner.cpp
     src/planner_config.cpp
     src/state_discretizer.cpp
     src/vehicle_model.cpp
@@ -32,5 +34,7 @@ if(BUILD_TESTING)
     add_hybrid_astar_test(collision_checker tests/test_collision_checker.cpp)
     add_hybrid_astar_test(state_cost tests/test_state_cost.cpp)
     add_hybrid_astar_test(heuristic tests/test_heuristic.cpp)
+    add_hybrid_astar_test(planner tests/test_planner.cpp)
+    target_include_directories(test_planner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME basic_demo_runs COMMAND basic_demo)
 endif()
