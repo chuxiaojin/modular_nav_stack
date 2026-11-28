@@ -71,6 +71,8 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
         result.planning_time_ms = elapsedMs();
         return result;
     };
+    const auto deadlineReached = [&] { return Clock::now() - started >= config_.max_planning_time; };
+    const auto timeout = [&] { return failure(PlanStatus::TIMEOUT, "Planning time limit reached"); };
 
     if (!finitePose(start) || !finitePose(goal)) {
         return failure(PlanStatus::INVALID_INPUT, "Start and goal poses must be finite");
@@ -102,9 +104,17 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
 
     try {
         const auto heuristic = makeHeuristic(config_.heuristic_type, map, target, config_.unknown_is_obstacle);
-        if (!withinGoalTolerance(root, target, config_) &&
-            heuristic->isDefinitelyDisconnected(root, config_.position_tolerance)) {
-            return failure(PlanStatus::NO_PATH_FOUND, "Start is disconnected from goal region");
+        if (!withinGoalTolerance(root, target, config_)) {
+            if (deadlineReached()) {
+                return timeout();
+            }
+            const bool disconnected = heuristic->isDefinitelyDisconnected(root, config_.position_tolerance);
+            if (deadlineReached()) {
+                return timeout();
+            }
+            if (disconnected) {
+                return failure(PlanStatus::NO_PATH_FOUND, "Start is disconnected from goal region");
+            }
         }
         detail::SearchContext context;
         context.tryRelax(*start_key, 0.0, {root, std::nullopt, 0.0, 0.0, heuristic->estimate(root)});
@@ -124,8 +134,8 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
                 return result;
             }
 
-            if (Clock::now() - started >= config_.max_planning_time) {
-                return failure(PlanStatus::TIMEOUT, "Planning time limit reached");
+            if (deadlineReached()) {
+                return timeout();
             }
             if (!is_current) {
                 continue;

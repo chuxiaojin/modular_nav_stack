@@ -140,6 +140,16 @@ void testReachableDetourSaturatesAtLargestDistance()
     CHECK(field.estimate({0.5 * step, 0.5 * step, 0}) == largest);
 }
 
+void testGoalDiskTouchesRoundedCellEdge()
+{
+    std::vector<CellState> cells(6, CellState::Free);
+    cells[3] = CellState::Occupied;
+    const GridMap map(6, 1, 0.1, 0, 0, cells);
+    const ObstacleAwareHeuristic field(map, {0.55, 0.05, 0}, true);
+    // The right edge of column 2 is 3 * 0.1 rounded to map precision.
+    CHECK(!field.isDefinitelyDisconnected({0.25, 0.05, 0}, 0.25));
+}
+
 void testUnusableGoalLeavesFieldUnreachable()
 {
     const GridMap map(2, 1, 1, 0, 0, {CellState::Free, CellState::Unknown});
@@ -183,6 +193,7 @@ int main()
                            testUnknownPolicyControlsShortcutAndCorners,
                            testFallbackForUnreachableBlockedAndOutsideQueries,
                            testDisconnectionRequiresTheWholeGoalDiskToBeUnreachable,
+                           testGoalDiskTouchesRoundedCellEdge,
                            testReachableDetourSaturatesAtLargestDistance, testUnusableGoalLeavesFieldUnreachable,
                            testFactoryRejectsUnknownModeAndNonfiniteObstacleGoal}) {
         if (test_support::run(test) != EXIT_SUCCESS) {

@@ -303,6 +303,32 @@ void testObstacleAwareRejectsSealedGoalBeforeExpansion()
     CHECK(result.status == PlanStatus::NO_PATH_FOUND);
     CHECK(result.path.empty());
     CHECK(result.expanded_nodes == 0);
+
+    config.max_planning_time = std::chrono::nanoseconds{1};
+    const auto expired = HybridAStarPlanner(config, vehicle).plan(map, {1.5, 2.0, 0}, {5.5, 5.5, 0});
+    CHECK(expired.status == PlanStatus::TIMEOUT);
+    CHECK(expired.expanded_nodes == 0);
+}
+
+void testRoundedGoalDistanceAllowsStraightArrivalAcrossWall()
+{
+    constexpr double resolution = 0x1p56;
+    constexpr double target_x = 0x1p59;
+    std::vector<CellState> cells(12, CellState::Free);
+    cells[1] = CellState::Occupied;
+    const GridMap map(12, 1, resolution, -resolution - 16, 0, cells);
+    PlannerConfig config;
+    config.position_tolerance = target_x;
+    config.steering_fractions = {0};
+    config.primitive_length = 64.0;
+    for (auto mode : {HeuristicType::Euclidean, HeuristicType::ObstacleAware}) {
+        config.heuristic_type = mode;
+        const auto result = HybridAStarPlanner(config, vehicle).plan(map, {-100, 5, 0}, {target_x, 5, 0});
+        CHECK(result.status == PlanStatus::SUCCESS);
+        CHECK(result.expanded_nodes == 1);
+        CHECK(result.path.back().x == -36.0);
+        CHECK(result.goal_position_error == target_x);
+    }
 }
 
 void testObstacleAwareAllowsReachableGoalToleranceAcrossWall()
@@ -443,6 +469,7 @@ int main()
                            testInflatedFootprintOverflowIsInvalidInput, testInvalidConfigFailsBeforeImmediateSuccess,
                            testEndpointCollisionPrecedesImmediateSuccessAndTimeout,
                            testSealedGoalExhaustsSearch, testObstacleAwareRejectsSealedGoalBeforeExpansion,
+                           testRoundedGoalDistanceAllowsStraightArrivalAcrossWall,
                            testObstacleAwareAllowsReachableGoalToleranceAcrossWall,
                            testExpansionCapAllowsExactlyOneExpansion,
                            testRootWithinToleranceNeedsNoExpansionBudget, testTimerExpiresBeforeFirstExpansion,

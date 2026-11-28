@@ -41,6 +41,33 @@ void testOpenSpace()
     runScenario("A open space", openMap(30, 20), {2.0, 2.0, 0}, {10.0, 2.0, 0}, PlanStatus::SUCCESS);
 }
 
+void testValidatorDetectsCollisionBetweenClearSamples()
+{
+    constexpr Pose2D start{3, 3, 0};
+    constexpr Pose2D goal{7, 3, 0};
+    PlanResult result;
+    result.status = PlanStatus::SUCCESS;
+    result.path_length = 4.0;
+    result.path = {{3, 3, 0, Direction::Forward, 0, 0}, {7, 3, 0, Direction::None, 0, 4}};
+    PlannerConfig config;
+    config.max_body_point_motion = 5.0;
+    checkValidPath(result, openMap(20, 12), start, goal, config);
+    // Cell (10,6) covers the midpoint at (5,3). Both endpoint footprints are clear.
+    const auto map = borderedMap(20, 12, [](int x, int y) { return x == 10 && y == 6; });
+    const CollisionChecker checker(map, vehicle, config.unknown_is_obstacle, config.safety_margin);
+    const auto primitive = samplePrimitive(start, Direction::Forward, 0, 4, vehicle,
+                                           config.max_body_point_motion, config.safety_margin);
+    CHECK(primitive.samples.size() == 2);
+    CHECK(!checker.isPrimitiveCollision(primitive));
+    bool rejected = false;
+    try {
+        checkValidPath(result, map, start, goal, config);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    CHECK(rejected);
+}
+
 void testOffsetWallGap()
 {
     const auto result = runScenario("B offset gap", wallMap(24, 16, 20),
@@ -85,7 +112,8 @@ void testSealedGoal()
 int main()
 {
     int status = EXIT_SUCCESS;
-    for (const auto test : {testOpenSpace, testOffsetWallGap, testReverseCorridor,
+    for (const auto test : {testValidatorDetectsCollisionBetweenClearSamples,
+                            testOpenSpace, testOffsetWallGap, testReverseCorridor,
                             testPassageWidths, testSealedGoal}) {
         if (test_support::run(test) != EXIT_SUCCESS) {
             status = EXIT_FAILURE;

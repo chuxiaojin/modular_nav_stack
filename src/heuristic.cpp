@@ -12,6 +12,28 @@
 
 namespace hybrid_astar {
 
+namespace {
+
+// Enclose both the collision checker's rounded grid offsets and all world coordinates
+// that round into a cell in worldToGrid (subtract origin, then divide by resolution).
+double outwardCellEdge(std::size_t index, double origin, double resolution, double toward)
+{
+    const double grid_edge = std::nextafter(static_cast<double>(index), toward);
+    const double offset = std::nextafter(grid_edge * resolution, toward);
+    return std::nextafter(origin + offset, toward);
+}
+
+double cellAxisDistance(std::size_t index, double origin, double resolution, double goal)
+{
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    const double lo = outwardCellEdge(index, origin, resolution, -infinity);
+    const double hi = outwardCellEdge(index + 1, origin, resolution, infinity);
+    // Match the double subtraction used for goal acceptance and round the bound down.
+    return std::nextafter(std::max({0.0, lo - goal, goal - hi}), 0.0);
+}
+
+}  // namespace
+
 EuclideanHeuristic::EuclideanHeuristic(Pose2D goal) : goal_(goal)
 {
     if (!isFinite(goal.x) || !isFinite(goal.y) || !isFinite(goal.yaw)) {
@@ -101,18 +123,16 @@ bool ObstacleAwareHeuristic::isDefinitelyDisconnected(const Pose2D& start,
 
     // Ignore yaw. An unreachable free cell touching the tolerance disk could still
     // contain an acceptable arrival in the start component. Include rectangle edges.
-    const auto axis_distance = [&](std::size_t cell, double origin, double goal) {
-        const long double offset = static_cast<long double>(origin) - goal;
-        const long double step = map_.resolution();
-        const long double lo = std::fma(static_cast<long double>(cell), step, offset);
-        const long double hi = std::fma(static_cast<long double>(cell + 1), step, offset);
-        return std::max({0.0L, lo, -hi});
-    };
+    // worldToGrid uses a different division formula when a world offset overflows.
+    if (!std::isfinite(map_.worldMaxX() - map_.originX()) ||
+        !std::isfinite(map_.worldMaxY() - map_.originY())) {
+        return false;
+    }
     for (std::size_t i = 0; i < distances_.size(); ++i) {
         if (!std::isfinite(distances_[i]) && traversable(i)) {
-            const auto dx = axis_distance(i % width, map_.originX(), goal_.x);
-            const auto dy = axis_distance(i / width, map_.originY(), goal_.y);
-            if (std::hypot(dx, dy) <= position_tolerance) {
+            const double dx = cellAxisDistance(i % width, map_.originX(), map_.resolution(), goal_.x);
+            const double dy = cellAxisDistance(i / width, map_.originY(), map_.resolution(), goal_.y);
+            if (std::nextafter(std::hypot(dx, dy), 0.0) <= position_tolerance) {
                 return false;
             }
         }
