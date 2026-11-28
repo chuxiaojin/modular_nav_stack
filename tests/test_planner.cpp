@@ -359,10 +359,31 @@ void testInternalSamplingFailureDoesNotEscapePlan()
     CHECK(result.expanded_nodes == 1);
 }
 
+void testObstacleGuidanceReducesExpansionsOnWallMap()
+{
+    std::vector<CellState> cells(600, CellState::Free);
+    for (std::size_t y = 0; y < 8; ++y) {
+        cells[y * 30 + 14] = CellState::Occupied;
+    }
+    const GridMap map(30, 20, 0.5, 0, 0, cells);
+    constexpr Pose2D start{3.25, 3.25, 0};
+    constexpr Pose2D goal{10.25, 3.25, 0};
+    PlannerConfig config;
+    config.max_planning_time = std::chrono::minutes{1};
+    config.steering_fractions = {-1, 0, 1};
+    config.primitive_length = 1.0;
+    const auto euclidean = HybridAStarPlanner(config, vehicle).plan(map, start, goal);
+    CHECK(euclidean.status == PlanStatus::SUCCESS);
+    config.heuristic_type = HeuristicType::ObstacleAware;
+    const auto guided = HybridAStarPlanner(config, vehicle).plan(map, start, goal);
+    CHECK(guided.status == PlanStatus::SUCCESS);
+    CHECK(guided.expanded_nodes < euclidean.expanded_nodes);
+}
+
 void testRejectsUnsupportedHeuristic()
 {
     PlannerConfig config;
-    config.heuristic_type = HeuristicType::ObstacleAware;
+    config.heuristic_type = static_cast<HeuristicType>(-1);
     const HybridAStarPlanner planner(config, vehicle);
     const auto map = clearMap();
     const auto result = planner.plan(map, {2, 2, 0}, {8, 2, 0});
@@ -382,6 +403,7 @@ int main()
                            testReversePathChangesOutgoingSteeringAtBoundary,
                            testEqualCostChoicesFollowConfiguredSteeringOrder, testEqualCostDirectionsPreferForward,
                            testRejectsPrimitiveThatCrossesOccupiedCell, testRejectsUnsupportedHeuristic,
+                           testObstacleGuidanceReducesExpansionsOnWallMap,
                            testInvalidPosesPrecedeCollisionAndTimeout, testInvalidVehicleFailsBeforeEndpointChecks,
                            testInflatedFootprintOverflowIsInvalidInput, testInvalidConfigFailsBeforeImmediateSuccess,
                            testEndpointCollisionPrecedesImmediateSuccessAndTimeout,

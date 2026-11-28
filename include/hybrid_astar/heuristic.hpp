@@ -1,6 +1,10 @@
 #pragma once
 
-#include "hybrid_astar/types.hpp"
+#include "hybrid_astar/grid_map.hpp"
+#include "hybrid_astar/planner_config.hpp"
+
+#include <memory>
+#include <vector>
 
 namespace hybrid_astar {
 
@@ -23,5 +27,22 @@ public:
 private:
     Pose2D goal_;
 };
+
+class ObstacleAwareHeuristic final : public Heuristic {
+public:
+    // The map must remain unchanged and outlive the heuristic.
+    ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, bool unknown_is_obstacle);
+
+    double estimate(const Pose2D& pose) const noexcept override;
+
+private:
+    const GridMap& map_;
+    EuclideanHeuristic euclidean_;
+    std::vector<double> distances_;
+};
+
+// The obstacle-aware mode borrows the map for the lifetime of the returned heuristic.
+std::unique_ptr<Heuristic> makeHeuristic(HeuristicType type, const GridMap& map,
+                                         Pose2D goal, bool unknown_is_obstacle);
 
 }  // namespace hybrid_astar

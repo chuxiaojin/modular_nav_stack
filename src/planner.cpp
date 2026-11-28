@@ -81,9 +81,6 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
     if (const auto error = validatePlannerConfig(config_)) {
         return failure(PlanStatus::INVALID_INPUT, *error);
     }
-    if (config_.heuristic_type != HeuristicType::Euclidean) {
-        return failure(PlanStatus::INVALID_INPUT, "Only the Euclidean heuristic is supported");
-    }
 
     std::optional<CollisionChecker> collision;
     try {
@@ -104,9 +101,9 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
     }
 
     try {
-        const EuclideanHeuristic heuristic(target);
+        const auto heuristic = makeHeuristic(config_.heuristic_type, map, target, config_.unknown_is_obstacle);
         detail::SearchContext context;
-        context.tryRelax(*start_key, 0.0, {root, std::nullopt, 0.0, 0.0, heuristic.estimate(root)});
+        context.tryRelax(*start_key, 0.0, {root, std::nullopt, 0.0, 0.0, heuristic->estimate(root)});
         while (!context.open.empty()) {
             const auto current_index = context.open.top().node_index;
             context.open.pop();
@@ -153,7 +150,7 @@ PlanResult HybridAStarPlanner::plan(const GridMap& map, const Pose2D& start, con
                     const auto key = discretizer.makeKey(end, direction, static_cast<int>(i));
                     if (key) {
                         context.tryRelax(*key, current.g + cost,
-                                         {end, current_index, steering, primitive.arc_length, heuristic.estimate(end)});
+                                         {end, current_index, steering, primitive.arc_length, heuristic->estimate(end)});
                     }
                 }
             }

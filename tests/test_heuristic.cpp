@@ -1,4 +1,6 @@
 #include "hybrid_astar/heuristic.hpp"
+#include "hybrid_astar/grid_map.hpp"
+#include "hybrid_astar/planner_config.hpp"
 #include "test_support.hpp"
 
 #include <cstdlib>
@@ -6,6 +8,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -68,6 +71,87 @@ void testRejectsNonfiniteGoalComponents()
     }
 }
 
+void testFieldFollowsGapWithoutCuttingCorners()
+{
+    // The only gap is in the top row. The detour uses four axial and two diagonal steps.
+    std::vector<CellState> cells(15, CellState::Free);
+    cells[2] = cells[7] = CellState::Occupied;
+    const GridMap map(5, 3, 0.5, -2, 3, cells);
+    constexpr Pose2D goal{0.25, 3.25, 0};
+    constexpr Pose2D start{-1.75, 3.25, 0};
+    const auto field = makeHeuristic(HeuristicType::ObstacleAware, map, goal, true);
+    const auto euclidean = makeHeuristic(HeuristicType::Euclidean, map, goal, true);
+    CHECK_NEAR(field->estimate(goal), 0.0, 1e-12);
+    CHECK_NEAR(field->estimate(start), 3.414213562373095, 1e-12);
+    CHECK_NEAR(euclidean->estimate(start), 2.0, 1e-12);
+    CHECK(field->estimate(start) > euclidean->estimate(start));
+    CHECK_NEAR(field->estimate({-1.9, 3.1, 2}), 3.414213562373095, 1e-12);
+}
+
+void testUnknownPolicyControlsShortcutAndCorners()
+{
+    std::vector<CellState> cells(6, CellState::Free);
+    cells[1] = CellState::Unknown;
+    const GridMap map(3, 2, 1, 0, 0, cells);
+    constexpr Pose2D goal{2.5, 0.5, 0};
+    constexpr Pose2D start{0.5, 0.5, 0};
+    CHECK_NEAR(ObstacleAwareHeuristic(map, goal, true).estimate(start), 4.0, 1e-12);
+    CHECK_NEAR(ObstacleAwareHeuristic(map, goal, false).estimate(start), 2.0, 1e-12);
+}
+
+void testFallbackForUnreachableBlockedAndOutsideQueries()
+{
+    const GridMap map(3, 1, 1, 0, 0, {CellState::Free, CellState::Occupied, CellState::Free});
+    constexpr Pose2D goal{2.75, 0.5, 0};
+    const ObstacleAwareHeuristic field(map, goal, false);
+    CHECK_NEAR(field.estimate({0.25, 0.5, 0}), 2.5, 1e-12);
+    CHECK_NEAR(field.estimate({1.5, 0.5, 0}), 1.25, 1e-12);
+    CHECK_NEAR(field.estimate({3, 0.5, 0}), 0.25, 1e-12);
+}
+
+void testReachableDetourSaturatesAtLargestDistance()
+{
+    constexpr double largest = std::numeric_limits<double>::max();
+    constexpr double step = largest / 3.0;
+    std::vector<CellState> cells(6, CellState::Free);
+    cells[1] = CellState::Occupied;
+    const GridMap map(3, 2, step, 0, 0, cells);
+    // The detour is four steps, while the Euclidean fallback would be two.
+    const ObstacleAwareHeuristic field(map, {2.5 * step, 0.5 * step, 0}, true);
+    CHECK(field.estimate({0.5 * step, 0.5 * step, 0}) == largest);
+}
+
+void testUnusableGoalLeavesFieldUnreachable()
+{
+    const GridMap map(2, 1, 1, 0, 0, {CellState::Free, CellState::Unknown});
+    constexpr Pose2D query{0.25, 0.5, 0};
+    constexpr Pose2D blocked{1.75, 0.5, 0};
+    CHECK_NEAR(ObstacleAwareHeuristic(map, blocked, true).estimate(query), 1.5, 1e-12);
+    CHECK_NEAR(ObstacleAwareHeuristic(map, blocked, false).estimate(query), 1.0, 1e-12);
+    CHECK_NEAR(ObstacleAwareHeuristic(map, {2, 0.5, 0}, false).estimate(query), 1.75, 1e-12);
+}
+
+void testFactoryRejectsUnknownModeAndNonfiniteObstacleGoal()
+{
+    const GridMap map(1, 1, 1, 0, 0, {CellState::Free});
+    bool invalid_mode = false;
+    try {
+        makeHeuristic(static_cast<HeuristicType>(-1), map, {0.5, 0.5, 0}, false);
+    } catch (const std::invalid_argument&) {
+        invalid_mode = true;
+    }
+    CHECK(invalid_mode);
+
+    bool invalid_goal = false;
+    try {
+        makeHeuristic(HeuristicType::ObstacleAware, map,
+                      {0.5, 0.5, std::numeric_limits<double>::quiet_NaN()}, false);
+    } catch (const std::invalid_argument&) {
+        invalid_goal = true;
+    }
+    CHECK(invalid_goal);
+}
+
 }  // namespace
 
 int main()
@@ -76,7 +160,11 @@ int main()
     for (const auto test : {testEstimatesPlanarDistanceThroughInterface, testEstimateIsZeroAtGoal,
                            testEstimateIgnoresYaw, testEstimatePreservesRepresentableLargeDistance,
                            testEstimateSaturatesUnrepresentableDistance,
-                           testRejectsNonfiniteGoalComponents}) {
+                           testRejectsNonfiniteGoalComponents, testFieldFollowsGapWithoutCuttingCorners,
+                           testUnknownPolicyControlsShortcutAndCorners,
+                           testFallbackForUnreachableBlockedAndOutsideQueries,
+                           testReachableDetourSaturatesAtLargestDistance, testUnusableGoalLeavesFieldUnreachable,
+                           testFactoryRejectsUnknownModeAndNonfiniteObstacleGoal}) {
         if (test_support::run(test) != EXIT_SUCCESS) {
             status = EXIT_FAILURE;
         }
