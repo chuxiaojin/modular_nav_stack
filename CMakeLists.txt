@@ -41,5 +41,6 @@ if(BUILD_TESTING)
         --output-dir "${CMAKE_CURRENT_BINARY_DIR}/basic-demo-output")
     add_test(NAME demo_output COMMAND ${CMAKE_COMMAND}
         "-DDEMO_EXECUTABLE=$<TARGET_FILE:basic_demo>"
+        "-DDEMO_OUTPUT_DIR:PATH=${CMAKE_CURRENT_BINARY_DIR}/demo output contract"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_demo_output.cmake")
 endif()

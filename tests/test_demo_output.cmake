@@ -4,8 +4,10 @@ if(NOT DEFINED DEMO_EXECUTABLE OR NOT IS_ABSOLUTE "${DEMO_EXECUTABLE}"
    OR NOT EXISTS "${DEMO_EXECUTABLE}")
     message(FATAL_ERROR "DEMO_EXECUTABLE must point to the built demo")
 endif()
-get_filename_component(build_dir "${DEMO_EXECUTABLE}" DIRECTORY)
-set(output_dir "${build_dir}/demo output contract")
+if(NOT DEFINED DEMO_OUTPUT_DIR OR NOT IS_ABSOLUTE "${DEMO_OUTPUT_DIR}")
+    message(FATAL_ERROR "DEMO_OUTPUT_DIR must specify an absolute build-local output path")
+endif()
+set(output_dir "${DEMO_OUTPUT_DIR}")
 file(REMOVE_RECURSE "${output_dir}")
 file(MAKE_DIRECTORY "${output_dir}")
 
