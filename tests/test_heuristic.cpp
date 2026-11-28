@@ -17,6 +17,9 @@ using namespace hybrid_astar;
 static_assert(std::is_abstract_v<Heuristic>);
 static_assert(std::has_virtual_destructor_v<Heuristic>);
 static_assert(noexcept(std::declval<const Heuristic&>().estimate(std::declval<const Pose2D&>())));
+static_assert(!std::is_move_constructible_v<ObstacleAwareHeuristic>,
+              "moving a concrete heuristic would detach its field from its map");
+static_assert(std::is_copy_constructible_v<ObstacleAwareHeuristic>);
 
 void testEstimatesPlanarDistanceThroughInterface()
 {

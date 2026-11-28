@@ -32,6 +32,9 @@ class ObstacleAwareHeuristic final : public Heuristic {
 public:
     // The map must remain unchanged and outlive the heuristic.
     ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, bool unknown_is_obstacle);
+    ObstacleAwareHeuristic(const ObstacleAwareHeuristic&) = default;
+    // Keep every concrete instance paired with its field. Move the factory handle to transfer ownership.
+    ObstacleAwareHeuristic(ObstacleAwareHeuristic&&) = delete;
 
     double estimate(const Pose2D& pose) const noexcept override;
 
