@@ -3,8 +3,10 @@
 #include "search_context.hpp"
 #include "test_support.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <queue>
 #include <vector>
 
@@ -100,6 +102,12 @@ void testImmediateGoalReturnsCanonicalStartYaw()
     const auto result = planner.plan(clearMap(), {2, 2, kPi}, {2, 2, -kPi});
     CHECK(result.status == PlanStatus::SUCCESS);
     CHECK(result.path.size() == 1);
+    CHECK(result.expanded_nodes == 0);
+    CHECK(result.path_length == 0.0);
+    CHECK(result.reverse_distance == 0.0);
+    CHECK(result.gear_switch_count == 0);
+    CHECK(result.goal_position_error == 0.0);
+    CHECK(result.goal_yaw_error == 0.0);
     CHECK(result.path.front().x == 2.0);
     CHECK(result.path.front().y == 2.0);
     CHECK_NEAR(result.path.front().yaw, -kPi, 0.0);
@@ -118,6 +126,8 @@ void testReversePathChangesOutgoingSteeringAtBoundary()
     CHECK(result.status == PlanStatus::SUCCESS);
     checkSampledSegments(result.path);
     CHECK_NEAR(result.path.back().accumulated_length, 1.0, 1e-12);
+    CHECK_NEAR(result.reverse_distance, 1.0, 1e-9);
+    CHECK(result.gear_switch_count == 0);
     CHECK_NEAR(result.path.back().x, goal.x, 1e-12);
     CHECK_NEAR(result.path.back().y, goal.y, 1e-12);
     CHECK_NEAR(result.path.back().yaw, goal.yaw, 1e-12);
@@ -173,6 +183,182 @@ void testRejectsPrimitiveThatCrossesOccupiedCell()
     CHECK(result.path.empty());
 }
 
+void checkFailure(const PlanResult& result)
+{
+    CHECK(!result.success());
+    CHECK(!result.message.empty());
+    CHECK(result.path.empty());
+    CHECK(result.path_length == 0.0);
+    CHECK(result.reverse_distance == 0.0);
+    CHECK(result.gear_switch_count == 0);
+    CHECK(result.goal_position_error == 0.0);
+    CHECK(result.goal_yaw_error == 0.0);
+    CHECK(result.planning_time_ms >= 0.0);
+}
+
+void testInvalidPosesPrecedeCollisionAndTimeout()
+{
+    PlannerConfig config;
+    config.max_planning_time = std::chrono::nanoseconds{1};
+    config.steering_fractions = {0};
+    const HybridAStarPlanner planner(config, vehicle);
+    const auto map = clearMap();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto bad_start = planner.plan(map, {nan, 2, 0}, {2, 2, 0});
+    CHECK(bad_start.status == PlanStatus::INVALID_INPUT);
+    checkFailure(bad_start);
+    CHECK(bad_start.expanded_nodes == 0);
+    const auto bad_goal = planner.plan(map, {-1, 2, 0}, {2, 2, nan});
+    CHECK(bad_goal.status == PlanStatus::INVALID_INPUT);
+    checkFailure(bad_goal);
+    CHECK(bad_goal.expanded_nodes == 0);
+    const auto only_bad_goal = planner.plan(map, {2, 2, 0}, {2, 2, nan});
+    CHECK(only_bad_goal.status == PlanStatus::INVALID_INPUT);
+    checkFailure(only_bad_goal);
+    CHECK(only_bad_goal.expanded_nodes == 0);
+}
+
+void testInvalidVehicleFailsBeforeEndpointChecks()
+{
+    VehicleModel invalid = vehicle;
+    invalid.width = 0.0;
+    const auto result = HybridAStarPlanner(PlannerConfig{}, invalid).plan(clearMap(), {2, 2, 0}, {2, 2, 0});
+    CHECK(result.status == PlanStatus::INVALID_INPUT);
+    checkFailure(result);
+    CHECK(result.expanded_nodes == 0);
+}
+
+void testInflatedFootprintOverflowIsInvalidInput()
+{
+    VehicleModel huge = vehicle;
+    huge.wheelbase = std::numeric_limits<double>::max();
+    huge.front_overhang = huge.wheelbase;
+    const auto result = HybridAStarPlanner(PlannerConfig{}, huge).plan(clearMap(), {2, 2, 0}, {2, 2, 0});
+    CHECK(result.status == PlanStatus::INVALID_INPUT);
+    checkFailure(result);
+    CHECK(result.expanded_nodes == 0);
+}
+
+void testInvalidConfigFailsBeforeImmediateSuccess()
+{
+    PlannerConfig config;
+    config.max_expansions = 0;
+    const auto result = HybridAStarPlanner(config, vehicle).plan(clearMap(), {2, 2, 0}, {2, 2, 0});
+    CHECK(result.status == PlanStatus::INVALID_INPUT);
+    checkFailure(result);
+    CHECK(result.expanded_nodes == 0);
+}
+
+void testEndpointCollisionPrecedesImmediateSuccessAndTimeout()
+{
+    PlannerConfig config;
+    config.max_planning_time = std::chrono::nanoseconds{1};
+    const HybridAStarPlanner planner(config, vehicle);
+    std::vector<CellState> cells(600, CellState::Free);
+    cells[4 * 30 + 8] = CellState::Occupied;
+    const GridMap map(30, 20, 0.5, 0, 0, cells);
+    // Only the vehicle's nose overlaps the occupied cell at x = 4.
+    constexpr Pose2D colliding{3, 2, 0};
+    constexpr Pose2D free{2, 2, 0};
+    constexpr Pose2D outside{-1, 2, 0};
+    for (const auto blocked : {colliding, outside}) {
+        const auto start = planner.plan(map, blocked, blocked);
+        CHECK(start.status == PlanStatus::START_IN_COLLISION);
+        checkFailure(start);
+        CHECK(start.expanded_nodes == 0);
+        const auto goal = planner.plan(map, free, blocked);
+        CHECK(goal.status == PlanStatus::GOAL_IN_COLLISION);
+        checkFailure(goal);
+        CHECK(goal.expanded_nodes == 0);
+    }
+}
+
+void testSealedGoalExhaustsSearch()
+{
+    PlannerConfig config;
+    config.steering_fractions = {0};
+    std::vector<CellState> cells(600, CellState::Free);
+    for (std::size_t y = 0; y < 20; ++y) {
+        cells[y * 30 + 10] = CellState::Occupied;
+    }
+    const GridMap map(30, 20, 0.5, 0, 0, cells);
+    const auto result = HybridAStarPlanner(config, vehicle).plan(map, {2, 2, 0}, {8, 2, 0});
+    CHECK(result.status == PlanStatus::NO_PATH_FOUND);
+    checkFailure(result);
+    CHECK(result.expanded_nodes > 0);
+}
+
+void testExpansionCapAllowsExactlyOneExpansion()
+{
+    PlannerConfig config;
+    config.max_expansions = 1;
+    config.steering_fractions = {0};
+    const HybridAStarPlanner planner(config, vehicle);
+    const auto map = clearMap();
+    const auto result = planner.plan(map, {2, 2, 0}, {8, 2, 0});
+    CHECK(result.status == PlanStatus::MAX_EXPANSIONS_REACHED);
+    checkFailure(result);
+    CHECK(result.expanded_nodes == 1);
+
+    const auto adjacent = planner.plan(map, {2, 2, 0}, {2.5, 2, 0});
+    CHECK(adjacent.success());
+    CHECK(adjacent.expanded_nodes == 1);
+}
+
+void testRootWithinToleranceNeedsNoExpansionBudget()
+{
+    PlannerConfig config;
+    config.max_planning_time = std::chrono::nanoseconds{1};
+    const auto result = HybridAStarPlanner(config, vehicle).plan(clearMap(), {2, 2, 0}, {2.1, 2, 0.1});
+    CHECK(result.success());
+    CHECK(result.path.size() == 1);
+    CHECK(result.expanded_nodes == 0);
+    CHECK_NEAR(result.goal_position_error, 0.1, 1e-12);
+    CHECK_NEAR(result.goal_yaw_error, 0.1, 1e-12);
+}
+
+void testTimerExpiresBeforeFirstExpansion()
+{
+    PlannerConfig config;
+    config.max_planning_time = std::chrono::nanoseconds{1};
+    const auto result = HybridAStarPlanner(config, vehicle).plan(clearMap(), {2, 2, 0}, {8, 2, 0});
+    CHECK(result.status == PlanStatus::TIMEOUT);
+    checkFailure(result);
+    CHECK(result.expanded_nodes == 0);
+    CHECK(result.planning_time_ms >= 1e-6);
+}
+
+void testMixedGearPathStatisticsUseArcLengths()
+{
+    PlannerConfig config;
+    config.steering_fractions = {0, 1};
+    config.position_tolerance = 1e-7;
+    config.yaw_tolerance = 1e-7;
+    config.cost_weights = {0, 0, 0, 0};
+    // Forward half a meter on a left arc, then reverse half a meter straight.
+    const double radius = vehicle.wheelbase / std::tan(vehicle.max_steering_angle);
+    const double turn = 0.5 / radius;
+    const Pose2D goal{5 + radius * std::sin(turn) - 0.5 * std::cos(turn),
+                      5 + radius * (1 - std::cos(turn)) - 0.5 * std::sin(turn), turn};
+    const auto result = HybridAStarPlanner(config, vehicle).plan(clearMap(), {5, 5, 0}, goal);
+    CHECK(result.success());
+    CHECK_NEAR(result.path_length, 1.0, 1e-9);
+    CHECK_NEAR(result.reverse_distance, 0.5, 1e-9);
+    CHECK(result.gear_switch_count == 1);
+    CHECK(result.planning_time_ms >= 0.0);
+}
+
+void testInternalSamplingFailureDoesNotEscapePlan()
+{
+    PlannerConfig config;
+    // Valid positive limit requiring more samples than a vector can hold.
+    config.max_body_point_motion = std::numeric_limits<double>::min();
+    const auto result = HybridAStarPlanner(config, vehicle).plan(clearMap(), {2, 2, 0}, {8, 2, 0});
+    CHECK(result.status == PlanStatus::INTERNAL_ERROR);
+    checkFailure(result);
+    CHECK(result.expanded_nodes == 1);
+}
+
 void testRejectsUnsupportedHeuristic()
 {
     PlannerConfig config;
@@ -195,7 +381,14 @@ int main()
                            testRepeatableOpenMapPath, testImmediateGoalReturnsCanonicalStartYaw,
                            testReversePathChangesOutgoingSteeringAtBoundary,
                            testEqualCostChoicesFollowConfiguredSteeringOrder, testEqualCostDirectionsPreferForward,
-                           testRejectsPrimitiveThatCrossesOccupiedCell, testRejectsUnsupportedHeuristic}) {
+                           testRejectsPrimitiveThatCrossesOccupiedCell, testRejectsUnsupportedHeuristic,
+                           testInvalidPosesPrecedeCollisionAndTimeout, testInvalidVehicleFailsBeforeEndpointChecks,
+                           testInflatedFootprintOverflowIsInvalidInput, testInvalidConfigFailsBeforeImmediateSuccess,
+                           testEndpointCollisionPrecedesImmediateSuccessAndTimeout,
+                           testSealedGoalExhaustsSearch, testExpansionCapAllowsExactlyOneExpansion,
+                           testRootWithinToleranceNeedsNoExpansionBudget, testTimerExpiresBeforeFirstExpansion,
+                           testMixedGearPathStatisticsUseArcLengths,
+                           testInternalSamplingFailureDoesNotEscapePlan}) {
         if (test_support::run(test) != EXIT_SUCCESS) {
             status = EXIT_FAILURE;
         }
