@@ -11,12 +11,20 @@ sudo apt update
 sudo apt install build-essential cmake python3 python3-venv
 ```
 
-从仓库根目录运行下面的命令。
+使用 CMake 3.21 或更新版本时，在仓库根目录运行预设。
 
 ```sh
 cmake --preset ubuntu-debug
 cmake --build --preset ubuntu-debug
 ctest --preset ubuntu-debug
+```
+
+CMake 3.16–3.20 可从同一目录运行以下命令。
+
+```sh
+cmake -S . -B build/ubuntu-debug -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+cmake --build build/ubuntu-debug
+(cd build/ubuntu-debug && ctest --output-on-failure)
 ```
 
 构建产物在 `build/ubuntu-debug/`，包括 `libhybrid_astar.a` 和 `basic_demo`。核心库只依赖 C++ 标准库。
@@ -76,7 +84,7 @@ python3 tools/visualize.py --map build/demo-output/map.csv \
     --path build/demo-output/path.csv --output build/demo-output/plan.png
 ```
 
-`--output` 使用无界面后端保存图片。具备图形会话时可省略该选项以打开交互窗口。`--show-footprints` 从路径文件同目录的 `summary.txt` 读取车辆尺寸和安全余量，并叠加车身轮廓。
+`--output` 使用无界面后端保存图片。具备图形会话时可省略该选项以打开交互窗口。空心圆标出路径实际终点。若同目录的 `summary.txt` 包含请求目标，星形和箭头标出该位置与朝向。`--show-footprints` 从该文件读取车辆尺寸和安全余量，并叠加膨胀后的车身轮廓。
 
 ## 模块与范围
 

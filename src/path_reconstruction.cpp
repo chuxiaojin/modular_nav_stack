@@ -5,11 +5,15 @@
 namespace hybrid_astar::detail {
 
 std::vector<PathPoint> reconstructPath(const std::vector<SearchNode>& nodes, std::size_t goal_index,
-                                       const PlannerConfig& config, const VehicleModel& vehicle)
+                                       const VehicleModel& vehicle, double motion_limit, double margin,
+                                       const Checkpoint& check)
 {
     std::vector<std::size_t> commands;
     auto index = goal_index;
     while (nodes[index].parent) {
+        if (commands.size() % 256 == 0) {
+            check();
+        }
         commands.push_back(index);
         index = *nodes[index].parent;
     }
@@ -18,12 +22,15 @@ std::vector<PathPoint> reconstructPath(const std::vector<SearchNode>& nodes, std
     for (auto it = commands.rbegin(); it != commands.rend(); ++it) {
         const auto& node = nodes[*it];
         const auto direction = node.key.previous_direction;
-        const auto primitive = samplePrimitive(nodes[*node.parent].pose, direction, node.steering_angle,
-                                               node.arc_length, vehicle, config.max_body_point_motion,
-                                               config.safety_margin);
+        check();
+        const auto primitive = sampleWithCheck(nodes[*node.parent].pose, direction, node.steering_angle,
+                                               node.arc_length, vehicle, motion_limit, margin, check);
         const auto segments = primitive.samples.size() - 1;
         const double start_length = path.back().accumulated_length;
         for (std::size_t i = 1; i <= segments; ++i) {
+            if (i % 256 == 0) {
+                check();
+            }
             path.back().direction = direction;
             path.back().steering_angle = node.steering_angle;
             const auto& sample = primitive.samples[i];

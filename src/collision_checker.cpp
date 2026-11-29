@@ -1,4 +1,5 @@
 #include "hybrid_astar/collision_checker.hpp"
+#include "primitive_checks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -159,8 +160,21 @@ bool CollisionChecker::isPoseCollision(const Pose2D& pose) const
 
 bool CollisionChecker::isPrimitiveCollision(const MotionPrimitive& primitive) const
 {
-    return std::any_of(primitive.samples.begin(), primitive.samples.end(),
-                       [this](const Pose2D& pose) { return isPoseCollision(pose); });
+    return detail::primitiveCollision(*this, primitive, {});
+}
+
+bool detail::primitiveCollision(const CollisionChecker& checker, const MotionPrimitive& primitive,
+                                const Checkpoint& check)
+{
+    for (std::size_t i = 0; i < primitive.samples.size(); ++i) {
+        if (i != 0 && i % 256 == 0 && check) {
+            check();
+        }
+        if (checker.isPoseCollision(primitive.samples[i])) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace hybrid_astar

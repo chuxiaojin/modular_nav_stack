@@ -1,6 +1,7 @@
 #include "hybrid_astar/cost_function.hpp"
 
 #include "hybrid_astar/math_utils.hpp"
+#include "search_cost.hpp"
 
 #include <cmath>
 #include <limits>
@@ -12,6 +13,19 @@ double transitionCost(double length, Direction direction, double steering_angle,
                       std::optional<Direction> previous_direction,
                       std::optional<double> previous_steering_angle,
                       const VehicleModel& vehicle, const CostWeights& weights)
+{
+    const auto cost = detail::transitionCostForSearch(length, direction, steering_angle,
+        previous_direction, previous_steering_angle, vehicle, weights);
+    if (!std::isfinite(cost) || cost > std::numeric_limits<double>::max()) {
+        throw std::overflow_error("transition cost exceeds the finite double range");
+    }
+    return static_cast<double>(cost);
+}
+
+long double detail::transitionCostForSearch(double length, Direction direction, double steering_angle,
+                                            std::optional<Direction> previous_direction,
+                                            std::optional<double> previous_steering_angle,
+                                            const VehicleModel& vehicle, const CostWeights& weights)
 {
     for (double weight : {weights.reverse, weights.steering, weights.gear_switch,
                           weights.steering_change}) {
@@ -51,7 +65,7 @@ double transitionCost(double length, Direction direction, double steering_angle,
     if (direction == Direction::Reverse) {
         cost += distance * weights.reverse;
     }
-    if (previous_direction && *previous_direction != direction) {
+    if (previous_direction && *previous_direction != Direction::None && *previous_direction != direction) {
         cost += weights.gear_switch;
     }
     if (previous_steering_angle) {
@@ -59,10 +73,7 @@ double transitionCost(double length, Direction direction, double steering_angle,
             std::abs(steering - *previous_steering_angle) / (2.0L * max_steering);
         cost += weights.steering_change * normalized_change;
     }
-    if (!std::isfinite(cost) || cost > std::numeric_limits<double>::max()) {
-        throw std::overflow_error("transition cost exceeds the finite double range");
-    }
-    return static_cast<double>(cost);
+    return cost;
 }
 
 }  // namespace hybrid_astar

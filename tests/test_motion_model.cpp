@@ -136,7 +136,8 @@ void testRepresentableStepWithLargeCurvatureAndFootprint()
     const VehicleModel wide_vehicle{1e-200, 2e200, 0, 0, kPi / 4};
     // The rear axle turns one radian and the corners travel about 1e200 meters.
     const auto primitive = samplePrimitive(origin, forward, kPi / 4, 1e-200, wide_vehicle, 2e200);
-    CHECK(primitive.samples.size() == 2);
+    CHECK(primitive.samples.size() >= 3);
+    CHECK_NEAR(primitive.samples[primitive.samples.size() / 2].yaw, 0.5, 1e-12);
     CHECK_NEAR(primitive.samples.back().yaw, 1.0, 1e-12);
 }
 

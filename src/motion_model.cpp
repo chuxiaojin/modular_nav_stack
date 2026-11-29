@@ -1,6 +1,7 @@
 #include "hybrid_astar/motion_model.hpp"
 
 #include "hybrid_astar/math_utils.hpp"
+#include "primitive_checks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -69,10 +70,14 @@ std::array<Point2D, 4> worldCorners(const Pose2D& pose, const std::array<Point2D
 }
 
 bool samplesRespectMotionLimit(const std::vector<Pose2D>& samples,
-                               const std::array<Point2D, 4>& local, double radius, double limit)
+                               const std::array<Point2D, 4>& local, double radius, double limit,
+                               const detail::Checkpoint& check)
 {
     auto previous_corners = worldCorners(samples.front(), local);
     for (std::size_t i = 1; i < samples.size(); ++i) {
+        if (i % 256 == 0 && check) {
+            check();
+        }
         const auto& previous = samples[i - 1];
         const auto& current = samples[i];
         // Bound every point of the rigid body using the actual returned poses.
@@ -109,6 +114,15 @@ MotionPrimitive samplePrimitive(const Pose2D& start, Direction direction, double
                                 double arc_length, const VehicleModel& vehicle,
                                 double max_body_point_motion, double safety_margin)
 {
+    return detail::sampleWithCheck(start, direction, steering_angle, arc_length, vehicle,
+                                   max_body_point_motion, safety_margin, {});
+}
+
+MotionPrimitive detail::sampleWithCheck(const Pose2D& start, Direction direction, double steering_angle,
+                                        double arc_length, const VehicleModel& vehicle,
+                                        double max_body_point_motion, double safety_margin,
+                                        const Checkpoint& check)
+{
     const auto curvature = checkedCurvature(start, direction, steering_angle, arc_length, vehicle);
     if (!isFinite(max_body_point_motion) || max_body_point_motion <= 0.0) {
         throw std::invalid_argument("max_body_point_motion must be finite and positive");
@@ -120,23 +134,27 @@ MotionPrimitive samplePrimitive(const Pose2D& start, Direction direction, double
     if (!std::isfinite(substeps) || substeps >= primitive.samples.max_size()) {
         throw std::length_error("motion primitive has too many samples");
     }
-    const auto count = static_cast<std::size_t>(std::max(1.0L, substeps));
+    const auto needed = static_cast<std::size_t>(std::max(2.0L, substeps));
+    const auto count = needed + needed % 2;  // Include the exact half-arc pose.
     const auto corners = localFootprint(vehicle, safety_margin);
     const Pose2D canonical_start{start.x, start.y, normalizeAngle(start.yaw)};
     const double signed_length = direction == Direction::Forward ? arc_length : -arc_length;
-    // An extra subdivision gives ordinary coordinates room for rounding at an exact limit.
-    for (const auto intervals : {count, count + 1}) {
+    // Refine both halves if rounded world coordinates violate the limit.
+    for (const auto intervals : {count, count + 2}) {
         if (intervals >= primitive.samples.max_size()) {
             break;
         }
         primitive.samples.clear();
-        primitive.samples.reserve(intervals + 1);
+        primitive.samples.reserve(std::min<std::size_t>(intervals + 1, 4096));
         primitive.samples.push_back(canonical_start);
         for (std::size_t i = 1; i <= intervals; ++i) {
+            if (i % 256 == 0 && check) {
+                check();
+            }
             const double fraction = static_cast<double>(i) / static_cast<double>(intervals);
             primitive.samples.push_back(poseAtDistance(canonical_start, curvature, signed_length * fraction));
         }
-        if (samplesRespectMotionLimit(primitive.samples, corners, radius, max_body_point_motion)) {
+        if (samplesRespectMotionLimit(primitive.samples, corners, radius, max_body_point_motion, check)) {
             return primitive;
         }
     }

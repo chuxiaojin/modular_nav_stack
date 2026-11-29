@@ -7,9 +7,11 @@ endif()
 if(NOT DEFINED DEMO_OUTPUT_DIR OR NOT IS_ABSOLUTE "${DEMO_OUTPUT_DIR}")
     message(FATAL_ERROR "DEMO_OUTPUT_DIR must specify an absolute build-local output path")
 endif()
-set(output_dir "${DEMO_OUTPUT_DIR}")
-file(REMOVE_RECURSE "${output_dir}")
-file(MAKE_DIRECTORY "${output_dir}")
+string(RANDOM LENGTH 20 ALPHABET "0123456789abcdef" run_id)
+set(output_dir "${DEMO_OUTPUT_DIR}/demo-contract-${run_id}")
+if(EXISTS "${output_dir}" OR IS_SYMLINK "${output_dir}")
+    message(FATAL_ERROR "Demo contract requires a missing output directory")
+endif()
 
 execute_process(
     COMMAND "${DEMO_EXECUTABLE}" --heuristic obstacle --output-dir "${output_dir}"
@@ -129,3 +131,4 @@ execute_process(
 if(NOT result STREQUAL "2" OR stderr STREQUAL "")
     message(FATAL_ERROR "Invalid heuristic must exit 2 with a diagnostic, got ${result}: ${stderr}")
 endif()
+file(REMOVE_RECURSE "${output_dir}")

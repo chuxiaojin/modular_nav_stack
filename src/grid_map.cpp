@@ -22,8 +22,8 @@ double containingIndex(double world, double origin, double resolution, std::size
 
 GridMap::GridMap(std::size_t width, std::size_t height, double resolution,
                  double origin_x, double origin_y, std::vector<CellState> cells)
-    : width_(width), height_(height), resolution_(resolution), origin_x_(origin_x),
-      origin_y_(origin_y), cells_(std::move(cells))
+    : cells_(std::move(cells)), width_(width), height_(height), resolution_(resolution),
+      origin_x_(origin_x), origin_y_(origin_y)
 {
     if (width_ == 0 || height_ == 0) {
         throw std::invalid_argument("Grid map dimensions must be positive");

@@ -82,8 +82,9 @@ void testValidatorDetectsCollisionBetweenClearSamples()
     const CollisionChecker checker(map, vehicle, config.unknown_is_obstacle, config.safety_margin);
     const auto primitive = samplePrimitive(start, Direction::Forward, 0, 4, vehicle,
                                            config.max_body_point_motion, config.safety_margin);
-    CHECK(primitive.samples.size() == 2);
-    CHECK(!checker.isPrimitiveCollision(primitive));
+    CHECK(!checker.isPoseCollision(start));
+    CHECK(!checker.isPoseCollision(goal));
+    CHECK(checker.isPrimitiveCollision(primitive));
     bool rejected = false;
     try {
         checkValidPath(result, map, start, goal, config);

@@ -153,8 +153,7 @@ def load_summary(filename: str | Path) -> dict[str, str]:
         return _read_key_values((line.rstrip("\n") for line in source), "summary")
 
 
-def _load_footprint(filename):
-    summary = load_summary(filename)
+def _footprint(summary):
     keys = ("vehicle_wheelbase", "vehicle_width", "vehicle_front_overhang", "vehicle_rear_overhang")
     for key in keys:
         if key not in summary:
@@ -166,10 +165,15 @@ def _load_footprint(filename):
         raise ValueError("vehicle_wheelbase and vehicle_width must be positive")
     if front_overhang < 0 or rear_overhang < 0:
         raise ValueError("vehicle_front_overhang and vehicle_rear_overhang must be nonnegative")
-    length = wheelbase + front_overhang + rear_overhang
-    if not math.isfinite(length):
-        raise ValueError("vehicle footprint length must be finite")
-    return rear_overhang, length, width
+    margin = _read_float(summary.get("safety_margin", "0"), "safety_margin")
+    if margin < 0:
+        raise ValueError("safety_margin must be nonnegative")
+    rear = rear_overhang + margin
+    length = (wheelbase + front_overhang + margin) + rear
+    width = 2 * (width / 2 + margin)
+    if not math.isfinite(length) or not math.isfinite(width):
+        raise ValueError("inflated vehicle dimensions must be finite")
+    return rear, length, width
 
 
 def _direction_runs(points):
@@ -189,7 +193,7 @@ def _sample_poses(points, limit):
     return [points[index * (len(points) - 1) // (limit - 1)] for index in range(limit)]
 
 
-def _plot(matplotlib, grid, points, footprint, output):
+def _plot(matplotlib, grid, points, footprint, requested_goal, output):
     if output is not None:
         matplotlib.use("Agg")
     from matplotlib import pyplot as plt
@@ -236,8 +240,14 @@ def _plot(matplotlib, grid, points, footprint, output):
         )
         axes.plot(points[0].x, points[0].y, "o", label="Start", color="#15764e",
                   markeredgecolor="white", markersize=8, zorder=5)
-        axes.plot(points[-1].x, points[-1].y, "*", label="Goal", color="#813a88",
-                  markeredgecolor="white", markersize=13, zorder=5)
+        axes.plot(points[-1].x, points[-1].y, "o", label="Path endpoint", markerfacecolor="none",
+                  markeredgecolor="#145eb8", markeredgewidth=2, markersize=13, zorder=5)
+        if requested_goal is not None:
+            gx, gy, yaw = requested_goal
+            axes.plot(gx, gy, "*", label="Requested goal", color="#813a88",
+                      markeredgecolor="white", markersize=10, zorder=6)
+            axes.quiver(gx, gy, arrow_length * math.cos(yaw), arrow_length * math.sin(yaw),
+                        angles="xy", scale_units="xy", scale=1, width=0.004, color="#813a88", zorder=5)
 
         handles, _ = axes.get_legend_handles_labels()
         handles.extend(Patch(facecolor=color, edgecolor="#606a74", label=label)
@@ -274,7 +284,15 @@ def main(argv=None) -> int:
         left, right, bottom, top = grid.extent
         if not (math.isfinite(right) and math.isfinite(top) and left < right and bottom < top):
             raise ValueError("map extent must have finite, positive spans")
-        footprint = _load_footprint(args.path.with_name("summary.txt")) if args.show_footprints else None
+        summary_file = args.path.with_name("summary.txt")
+        summary = load_summary(summary_file) if args.show_footprints or summary_file.exists() else {}
+        footprint = _footprint(summary) if args.show_footprints else None
+        goal_keys = ("goal_x", "goal_y", "goal_yaw")
+        requested_goal = None
+        if any(key in summary for key in goal_keys):
+            if not all(key in summary for key in goal_keys):
+                raise ValueError("summary goal requires goal_x, goal_y and goal_yaw")
+            requested_goal = tuple(_read_float(summary[key], key) for key in goal_keys)
 
         try:
             import matplotlib
@@ -285,7 +303,7 @@ def main(argv=None) -> int:
             print("python3 -m pip install -r requirements-visualization.txt", file=sys.stderr)
             return 1
 
-        _plot(matplotlib, grid, points, footprint, args.output)
+        _plot(matplotlib, grid, points, footprint, requested_goal, args.output)
     except Exception as error:
         print(f"visualize: {error}", file=sys.stderr)
         return 1

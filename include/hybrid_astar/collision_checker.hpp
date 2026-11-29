@@ -12,6 +12,7 @@ public:
     // The map must outlive the checker.
     CollisionChecker(const GridMap& map, const VehicleModel& vehicle,
                      bool unknown_is_obstacle, double safety_margin);
+    CollisionChecker(const GridMap&&, const VehicleModel&, bool, double) = delete;
 
     bool isPoseCollision(const Pose2D& pose) const;
     bool isPrimitiveCollision(const MotionPrimitive& primitive) const;

@@ -13,6 +13,9 @@ public:
     // Cells are stored in row-major order from the lower-left corner.
     GridMap(std::size_t width, std::size_t height, double resolution,
             double origin_x, double origin_y, std::vector<CellState> cells);
+    // Copying also accepts rvalues and preserves the source for existing borrowers.
+    GridMap(const GridMap&) = default;
+    GridMap& operator=(const GridMap&) = default;
 
     std::size_t width() const noexcept { return width_; }
     std::size_t height() const noexcept { return height_; }
@@ -30,12 +33,13 @@ public:
     const std::vector<CellState>& cells() const noexcept { return cells_; }
 
 private:
+    // Copy potentially throwing storage before the nonthrowing metadata.
+    std::vector<CellState> cells_;
     std::size_t width_;
     std::size_t height_;
     double resolution_;
     double origin_x_;
     double origin_y_;
-    std::vector<CellState> cells_;
 };
 
 }  // namespace hybrid_astar

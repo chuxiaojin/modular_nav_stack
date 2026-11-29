@@ -1,10 +1,15 @@
 #include "hybrid_astar/grid_map.hpp"
+#include "hybrid_astar/collision_checker.hpp"
+#include "hybrid_astar/heuristic.hpp"
+#include "hybrid_astar/state_discretizer.hpp"
 #include "test_support.hpp"
 
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -16,6 +21,39 @@ const std::vector<CellState> mapCells{
     CellState::Free, CellState::Unknown, CellState::Occupied, CellState::Free,
     CellState::Free, CellState::Free, CellState::Free, CellState::Free,
 };
+
+static_assert(std::is_copy_constructible_v<GridMap> && std::is_copy_assignable_v<GridMap>);
+
+template<class Map, class = void>
+struct CanMakeHeuristic : std::false_type {};
+template<class Map>
+struct CanMakeHeuristic<Map, std::void_t<decltype(makeHeuristic(
+    HeuristicType::ObstacleAware, std::declval<Map>(), Pose2D{}, true))>> : std::true_type {};
+
+template<class Borrower, class... Args>
+constexpr bool borrowsOnlyLvalues =
+    std::is_constructible_v<Borrower, const GridMap&, Args...> &&
+    !std::is_constructible_v<Borrower, GridMap&&, Args...> &&
+    !std::is_constructible_v<Borrower, const GridMap&&, Args...>;
+
+static_assert(borrowsOnlyLvalues<CollisionChecker, VehicleModel, bool, double>);
+static_assert(borrowsOnlyLvalues<StateDiscretizer, std::size_t>);
+static_assert(borrowsOnlyLvalues<ObstacleAwareHeuristic, Pose2D, bool>);
+static_assert(CanMakeHeuristic<const GridMap&>::value && !CanMakeHeuristic<GridMap&&>::value &&
+              !CanMakeHeuristic<const GridMap&&>::value);
+
+void testRvalueOperationsPreserveQueryableMaps()
+{
+    GridMap source(4, 3, 0.5, -1.0, -2.0, mapCells);
+    GridMap destination(std::move(source));
+    CHECK(source.cells().size() == source.width() * source.height());
+    CHECK(source.cell(2, 1) == CellState::Occupied);
+    GridMap other(1, 1, 1, 0, 0, {CellState::Free});
+    other = std::move(destination);
+    CHECK(destination.cells().size() == destination.width() * destination.height());
+    CHECK(destination.cell(2, 1) == CellState::Occupied);
+    CHECK(other.cell(2, 1) == CellState::Occupied);
+}
 
 template <typename Exception, typename Function>
 bool throwsAs(Function function)
@@ -176,6 +214,7 @@ int main()
 {
     return test_support::run([] {
         testWorldCoordinatesUseFloorFromLowerLeftOrigin();
+        testRvalueOperationsPreserveQueryableMaps();
         testUpperWorldBoundsAreHalfOpen();
         testNonfiniteWorldCoordinatesAreOutside();
         testGridCoordinatesMapToCellCenters();

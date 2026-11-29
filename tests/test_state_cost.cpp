@@ -181,7 +181,7 @@ void testSquaredSteeringAndIndependentHistoryTerms()
     CHECK_NEAR(transitionCost(2, forward, -0.5 * max_steer, forward, -0.5 * max_steer,
                               vehicle, weights), 2.05, 1e-12);
     CHECK_NEAR(transitionCost(1, forward, 0, Direction::None, std::nullopt, vehicle, weights),
-               6.0, 1e-12);
+               1.0, 1e-12);
 }
 
 void testInvalidCostWeightsAreRejected()

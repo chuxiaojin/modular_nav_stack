@@ -3,10 +3,12 @@
 #include "hybrid_astar/grid_map.hpp"
 #include "hybrid_astar/planner_config.hpp"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
 namespace hybrid_astar {
+namespace detail { struct HeuristicPreparation; }
 
 class Heuristic {
 public:
@@ -35,6 +37,7 @@ class ObstacleAwareHeuristic final : public Heuristic {
 public:
     // The map must remain unchanged and outlive the heuristic.
     ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, bool unknown_is_obstacle);
+    ObstacleAwareHeuristic(const GridMap&&, Pose2D, bool) = delete;
     ObstacleAwareHeuristic(const ObstacleAwareHeuristic&) = default;
     // Keep every concrete instance paired with its field. Move the factory handle to transfer ownership.
     ObstacleAwareHeuristic(ObstacleAwareHeuristic&&) = delete;
@@ -44,6 +47,10 @@ public:
     bool isDefinitelyDisconnected(const Pose2D& start, double position_tolerance) const noexcept override;
 
 private:
+    friend struct detail::HeuristicPreparation;
+    ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, bool unknown_is_obstacle,
+                           const std::function<void()>& check);
+    bool disconnected(const Pose2D& start, double tolerance, const std::function<void()>& check) const;
     bool traversable(std::size_t index) const noexcept;
 
     const GridMap& map_;
@@ -56,5 +63,6 @@ private:
 // The obstacle-aware mode borrows the map for the lifetime of the returned heuristic.
 std::unique_ptr<Heuristic> makeHeuristic(HeuristicType type, const GridMap& map,
                                          Pose2D goal, bool unknown_is_obstacle);
+std::unique_ptr<Heuristic> makeHeuristic(HeuristicType, const GridMap&&, Pose2D, bool) = delete;
 
 }  // namespace hybrid_astar

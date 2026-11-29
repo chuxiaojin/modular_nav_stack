@@ -111,7 +111,7 @@ inline void checkValidPath(const PlanResult& result, const GridMap& map, const P
         const auto segment = samplePrimitive(pose, source.direction, source.steering_angle, length,
                                              vehicle, config.max_body_point_motion, config.safety_margin);
         CHECK(!checker.isPrimitiveCollision(segment));
-        // A short arc may have only its two endpoints in the configured primitive.
+        // Independently propagate the midpoint of each exported arc.
         const auto midpoint = propagate(pose, source.direction, source.steering_angle, length / 2.0, vehicle);
         CHECK(!checker.isPoseCollision(midpoint));
         if (source.direction == Direction::Reverse) {

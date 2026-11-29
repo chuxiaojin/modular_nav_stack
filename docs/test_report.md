@@ -2,36 +2,37 @@
 
 ## 验证基线
 
-验证的源代码提交为 `9b02326a80924d93bfc57dc7d8cea35a0c21d1b6`。后续文档提交增加了 README 示例的 CTest 构建规则和可按需运行的独立扫掠复核。规划库、Demo、绘图代码及场景夹具均使用上述基线。
+本报告验证了以 `f4b1cb6f241362d452596de9557d0ccc6fe63fd7` 为基线的整分支评审修复，使用与本报告同一提交中的规划库、Demo、绘图代码及测试。
 
 | 环境 | 实测版本 |
 | --- | --- |
 | 操作系统 | Ubuntu 24.04.1 LTS |
 | GCC | 13.3.0（Ubuntu 13.3.0-6ubuntu2~24.04.1） |
-| CMake / CTest | 3.28.3 |
+| CMake / CTest | 3.28.3，另用 3.16.8 验证 README 的兼容命令 |
 | 系统 Python / 绘图虚拟环境 Python | 3.12.3 / 3.12.3 |
 | Matplotlib | 3.11.2 |
 
 ## 构建、公开 API 与 Demo
 
-以下命令从仓库根目录执行。Release 配置前 `build/v1-verification` 不存在。
+以下命令从仓库根目录执行。Release 配置使用全新的 `build/final-fix-takeover-release`。
 
 ```sh
 cmake --preset ubuntu-debug
-cmake --build --preset ubuntu-debug
+cmake --build --preset ubuntu-debug -j4
 ctest --preset ubuntu-debug
 ctest --preset ubuntu-debug
-cmake -S . -B build/v1-verification -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-cmake --build build/v1-verification
-ctest --test-dir build/v1-verification --output-on-failure
+cmake -S . -B build/final-fix-takeover-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/final-fix-takeover-release -j4
+ctest --test-dir build/final-fix-takeover-release --output-on-failure
 ```
 
 | 验证 | 退出码 | 实测结果 |
 | --- | --- | --- |
 | Debug 配置、构建 | 0、0 | 生成 `libhybrid_astar.a`、Demo 和测试可执行文件 |
-| Debug CTest 第一次 | 0 | 12/12 通过，23.05 s |
-| Debug CTest 第二次 | 0 | 12/12 通过，21.29 s |
-| 全新 Release 配置、构建和 CTest | 0、0、0 | 12/12 通过，8.70 s |
+| Debug CTest 第一次 | 0 | 12/12 通过，20.23 s |
+| Debug CTest 第二次 | 0 | 12/12 通过，21.52 s |
+| 全新 Release 配置、构建和 CTest | 0、0、0 | 12/12 通过，9.26 s |
+| 干净源码副本上的 CMake 3.16.8 兼容命令 | 0、0、0 | 12/12 通过，22.66 s |
 
 `readme_example` 从 README 的 C++ 代码块生成源文件，只使用库的公开头文件目录并链接 `libhybrid_astar.a`。它在两次 Debug 和全新 Release 的 CTest 中均通过。以下独立的编译和运行命令也各自退出 0。[源码提取与链接规则](../CMakeLists.txt#L41) · [README 示例](../README.md#c-api)
 
@@ -50,12 +51,15 @@ unset DISPLAY WAYLAND_DISPLAY
 python3 -m unittest tools/test_visualize.py -v
 python3 tools/visualize.py --map build/demo-output/map.csv \
     --path build/demo-output/path.csv --output build/demo-output/plan.png
+python3 tools/visualize.py --map build/demo-output/map.csv \
+    --path build/demo-output/path.csv --output build/demo-output/footprints.png --show-footprints
 test -s build/demo-output/plan.png
+test -s build/demo-output/footprints.png
 ```
 
-两次 Demo 各退出 0，均生成 `map.csv`、`path.csv` 和 `summary.txt`。障碍模式输出 `SUCCESS heuristic=obstacle path_points=231 expanded_nodes=4958`。欧氏模式输出 `SUCCESS heuristic=euclidean path_points=240 expanded_nodes=8077`。Python 单元测试为 18/18，绘图和非空检查均退出 0。`plan.png` 经文件类型检查为 1500 × 1050 的 RGBA PNG，实测 63,059 字节。[导出合约测试](../tests/test_demo_output.cmake) · [绘图测试](../tools/test_visualize.py)
+两次 Demo 各退出 0，均在新建的带空格目录中生成非空的 `map.csv`、`path.csv` 和 `summary.txt`。障碍模式输出 `SUCCESS heuristic=obstacle path_points=253 expanded_nodes=4958`。欧氏模式输出 `SUCCESS heuristic=euclidean path_points=267 expanded_nodes=8077`。在 Matplotlib 环境中运行全部 21 项 Python 测试，实际绘图测试检查非零安全余量下的矩形尺寸、请求目标和实际终点坐标。标准图与叠加车身后的图均为 1500 × 1050 的 RGBA PNG，实测分别为 66,038 和 96,132 字节。[导出合约测试](../tests/test_demo_output.cmake) · [绘图测试](../tools/test_visualize.py)
 
-另从 `git archive` 解包上述源代码基线到空目录。在其中以 `-DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF` 构建 `basic_demo` 后，运行同一障碍模式命令并生成三项输出。随后从该目录无界面渲染标准图片和追加 `--show-footprints` 的图片，大小分别为 63,059 和 92,879 字节，均为 1500 × 1050 的 RGBA PNG。归档、配置、构建、Demo、两次渲染和文件检查全部退出 0。Demo 的动态链接项为常规 C/C++ 运行库和加载器。
+另将本次修复后的源文件复制到空目录，用 CMake 3.16.8 运行 README 的非预设构建和测试命令，再运行障碍模式 Demo。三项输出成功生成，无界面渲染的车身轮廓图为 1500 × 1050 的 RGBA PNG，大小为 96,132 字节。[兼容构建命令](../README.md#构建和测试)
 
 ## 综合场景
 
@@ -68,7 +72,7 @@ test -s build/demo-output/plan.png
 | `theta_bins` | 36 |
 | `steering_fractions` | −1.0、−0.5、0.0、0.5、1.0 |
 | `primitive_length` | 0.5 m |
-| `max_body_point_motion` | 0.1 m |
+| `max_body_point_motion` | 0.1 m，规划和重建均取该值与地图分辨率的较小值 |
 | `safety_margin` | 0.0 m |
 | `position_tolerance` | 0.3 m |
 | `yaw_tolerance` | 10°（0.17453292519943295 rad） |
@@ -89,28 +93,28 @@ test -s build/demo-output/plan.png
 | D 窄通道 | 30 × 20 | (3, 5.25, 0) | (12, 5.25, 0) | 第 15 列为墙，第 10 行为 0.5 m 开口 |
 | E 封闭目标 | 30 × 30 | (2, 2, 0) | (10.75, 10.75, 0) | 目标位于由行、列索引 17 和 25 围成的墙内 |
 
-下表是同一 Debug 库的验收读数。两种模式共用场景夹具，每个用例规划两次。耗时为首次 `plan()` 调用的单次读数，包含该调用的启发式准备和路径重建耗时。终点误差用实际终点计算，失败行中的零值为返回结构的初始值。失败路径为空，扫掠检查不适用。[场景测试](../tests/test_scenarios.cpp) · [场景校验](../tests/scenario_test_utils.hpp#L68)
+下表为全新 Release 构建的 `test_scenarios --audit` 读数。两种模式共用场景夹具，每个用例规划两次。耗时为首次 `plan()` 调用的单次读数，包含该调用的启发式准备和路径重建耗时。终点误差用实际终点计算，失败行中的零值为返回结构的初始值。失败路径为空，扫掠检查不适用。[场景测试](../tests/test_scenarios.cpp) · [场景校验](../tests/scenario_test_utils.hpp#L68)
 
-| 场景 | 启发式 | 状态 | 耗时 (ms) | 长度 (m) | 扩展数 | 倒车 (m) | 换挡 | 位置误差 (m) | 航向误差 (rad) | 独立扫掠 |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| A | 障碍 | `SUCCESS` | 2.148759 | 8 | 16 | 0 | 0 | 0 | 0 | 通过 |
-| B | 障碍 | `SUCCESS` | 717.132595 | 15.5 | 4,958 | 0 | 0 | 0.266827283 | 0.113248654 | 通过 |
-| C | 障碍 | `SUCCESS` | 42.120057 | 5 | 389 | 5 | 0 | 0 | 0 | 通过 |
-| D 宽 | 障碍 | `SUCCESS` | 2.451432 | 9 | 18 | 0 | 0 | 0 | 0 | 通过 |
-| D 窄 | 障碍 | `NO_PATH_FOUND` | 9299.55121 | 0 | 66,106 | 0 | 0 | 0 | 0 | 空路径 |
-| E | 障碍 | `NO_PATH_FOUND` | 0.118299 | 0 | 0 | 0 | 0 | 0 | 0 | 空路径 |
-| A | 欧氏 | `SUCCESS` | 1.929235 | 8 | 16 | 0 | 0 | 0 | 0 | 通过 |
-| B | 欧氏 | `SUCCESS` | 1178.28038 | 16 | 8,077 | 0 | 0 | 0.170702982 | 0.0925227119 | 通过 |
-| C | 欧氏 | `SUCCESS` | 41.130516 | 5 | 394 | 5 | 0 | 0 | 0 | 通过 |
-| D 宽 | 欧氏 | `SUCCESS` | 2.13941 | 9 | 18 | 0 | 0 | 0 | 0 | 通过 |
-| D 窄 | 欧氏 | `NO_PATH_FOUND` | 9070.80444 | 0 | 65,964 | 0 | 0 | 0 | 0 | 空路径 |
-| E | 欧氏 | `NO_PATH_FOUND` | 25629.2465 | 0 | 192,937 | 0 | 0 | 0 | 0 | 空路径 |
+| 场景 | 启发式 | 状态 | 耗时 (ms) | 长度 (m) | 路径点数 | 扩展数 | 倒车 (m) | 换挡 | 位置误差 (m) | 航向误差 (rad) | 独立扫掠 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| A | 障碍 | `SUCCESS` | 0.737113 | 8 | 97 | 16 | 0 | 0 | 0 | 0 | 通过 |
+| B | 障碍 | `SUCCESS` | 288.70853 | 15.5 | 253 | 4,958 | 0 | 0 | 0.266827283 | 0.113248654 | 通过 |
+| C | 障碍 | `SUCCESS` | 13.067196 | 5 | 61 | 389 | 5 | 0 | 0 | 0 | 通过 |
+| D 宽 | 障碍 | `SUCCESS` | 0.804003 | 9 | 109 | 18 | 0 | 0 | 0 | 0 | 通过 |
+| D 窄 | 障碍 | `NO_PATH_FOUND` | 3849.94555 | 0 | 0 | 66,107 | 0 | 0 | 0 | 0 | 空路径 |
+| E | 障碍 | `NO_PATH_FOUND` | 0.052251 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 空路径 |
+| A | 欧氏 | `SUCCESS` | 0.840712 | 8 | 97 | 16 | 0 | 0 | 0 | 0 | 通过 |
+| B | 欧氏 | `SUCCESS` | 460.821518 | 16 | 267 | 8,077 | 0 | 0 | 0.170702982 | 0.0925227119 | 通过 |
+| C | 欧氏 | `SUCCESS` | 14.149334 | 5 | 61 | 394 | 5 | 0 | 0 | 0 | 通过 |
+| D 宽 | 欧氏 | `SUCCESS` | 1.107869 | 9 | 109 | 18 | 0 | 0 | 0 | 0 | 通过 |
+| D 窄 | 欧氏 | `NO_PATH_FOUND` | 3688.70069 | 0 | 0 | 65,965 | 0 | 0 | 0 | 0 | 空路径 |
+| E | 欧氏 | `NO_PATH_FOUND` | 10773.2423 | 0 | 0 | 192,922 | 0 | 0 | 0 | 0 | 空路径 |
 
-每种模式的六个用例均得到预期状态，其中四个可达用例返回成功。两个窄通道用例和欧氏模式的 E 用尽队列。障碍模式下的 E 由连通性检查提前结束。欧氏模式的 E 本次耗时约 25.6 s，距离 30 s 上限较近。
+每种模式的六个用例均得到预期状态，其中四个可达用例返回成功。两个窄通道用例和欧氏模式的 E 用尽队列。障碍模式下的 E 由连通性检查提前结束。
 
 所有成功结果先由场景测试复核终点容差、逐段运动学、车身扫掠采样和统计。独立复核从公开的路径和地图数据积分每段圆弧，坐标与航向容差为 `1e-10`。它将弧段划成至多 0.005 m 的子段，以中点处车身矩形加上 $(1+|\kappa|\rho)\times\text{子段弧长}/2$ 的位移界及 `1e-10 m` 的数值余量包住每段扫掠，再将矩形依次沿各占用格的四条边裁剪，检查无重叠且全部在地图内。八个成功用例的首次及重复路径均通过。复核还使用一条起点、中点和终点均无碰撞的合成弧段，确认能够检出它在采样区间内经过的障碍。[独立圆弧与扫掠实现](../tests/scenario_sweep.hpp)
 
-每种模式的重复调用逐点比较坐标、航向、方向、转向和累积弧长，并比较状态、扩展数、路径长、倒车距离、换挡次数及终点误差，所有比较均相等。C 的整条路径为倒车，换挡次数为零。独立的前进再倒车用例确认两段弧长、倒车距离和一次换挡。[场景的重复检查](../tests/test_scenarios.cpp#L47) · [路径点比较](../include/hybrid_astar/types.hpp#L68) · [混合挡位统计测试](../tests/test_planner.cpp#L392)
+每种模式的重复调用逐点比较坐标、航向、方向、转向和累积弧长，并比较状态、扩展数、路径长、倒车距离、换挡次数及终点误差，所有比较均相等。C 的整条路径为倒车，换挡次数为零。独立的前进再倒车用例确认两段弧长、倒车距离和一次换挡。[场景的重复检查](../tests/test_scenarios.cpp#L47) · [路径点比较](../include/hybrid_astar/types.hpp#L68) · [混合挡位统计测试](../tests/test_planner.cpp#L557)
 
 从干净检出的仓库根目录运行以下命令即可重跑两个启发式的状态、统计、重复性和独立扫掠验证。Release 构建可缩短复跑时间，耗时会随构建类型和机器负载变化。
 
@@ -127,15 +131,15 @@ cmake --build build/scenario-audit --target test_scenarios
 | `PlanStatus` | 直接验证 |
 | --- | --- |
 | `SUCCESS` | 空旷、绕行、倒车、宽通道成功。[场景测试](../tests/test_scenarios.cpp) |
-| `INVALID_INPUT` | 检查非有限位姿、无效车辆和配置，以及膨胀车身尺寸溢出。[规划器测试](../tests/test_planner.cpp#L199) |
-| `START_IN_COLLISION` | 起点碰撞优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L252) |
-| `GOAL_IN_COLLISION` | 目标碰撞优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L252) |
-| `NO_PATH_FOUND` | 封闭目标的搜索耗尽及障碍连通性提前退出。[封闭目标测试](../tests/test_planner.cpp#L276) |
-| `MAX_EXPANSIONS_REACHED` | 节点上限为 1 时只扩展一个节点。[扩展限制测试](../tests/test_planner.cpp#L352) |
-| `TIMEOUT` | 首次扩展前触发时限并返回空路径。[时限测试](../tests/test_planner.cpp#L381) |
-| `INTERNAL_ERROR` | 通过输入校验的极小正采样间距使所需采样数超出容器上限。规划器返回空路径并保留一次扩展的统计。用同一配置运行两次额外确认消息为 `Internal planner error`。[故障测试](../tests/test_planner.cpp#L412) |
+| `INVALID_INPUT` | 检查非有限位姿、无效车辆和配置，以及膨胀车身尺寸溢出。[规划器测试](../tests/test_planner.cpp#L306) |
+| `START_IN_COLLISION` | 起点碰撞优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L359) |
+| `GOAL_IN_COLLISION` | 目标碰撞优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L359) |
+| `NO_PATH_FOUND` | 封闭目标的搜索耗尽及障碍连通性提前退出。[封闭目标测试](../tests/test_planner.cpp#L383) |
+| `MAX_EXPANSIONS_REACHED` | 节点上限为 1 时只扩展一个节点。[扩展限制测试](../tests/test_planner.cpp#L459) |
+| `TIMEOUT` | 首次扩展前、距离场构建中、原语采样中、重建中及返回成功前触发时限均返回空路径。[时限测试](../tests/test_planner.cpp#L488) |
+| `INTERNAL_ERROR` | 通过输入校验的极小正采样间距使所需采样数超出容器上限。规划器返回空路径并保留一次扩展的统计。用同一配置运行两次额外确认消息为 `Internal planner error`。[故障测试](../tests/test_planner.cpp#L577) |
 
-`HybridAStarPlanner::plan()` 仅在通过输入及端点校验后，用一个顶层 `catch (const std::exception&)` 捕获启发式构建、搜索或路径重建中的内部异常，并返回上述固定消息。车身构造中的尺寸溢出由单独的 `std::overflow_error` 分支转换为 `INVALID_INPUT`。[异常与状态分支](../src/planner.cpp#L64)
+`HybridAStarPlanner::plan()` 通过输入及端点校验后，在规划阶段分别将时限到期映射到 `TIMEOUT`，将启发式构建、搜索或路径重建中的 `std::exception` 映射到 `INTERNAL_ERROR` 并返回上述固定消息。车身构造中的尺寸溢出由单独的 `std::overflow_error` 分支转换为 `INVALID_INPUT`。[异常与状态分支](../src/planner.cpp#L64)
 
 ## V1.0 验收清单
 
@@ -143,17 +147,17 @@ cmake --build build/scenario-audit --target test_scenarios
 
 - [x] C++17 项目能够通过 CMake 独立构建。[C++17 库目标](../CMakeLists.txt#L5) · [全新 Release 构建](#构建公开-api-与-demo)
 - [x] 核心库不依赖 ROS。[核心库目标与依赖](../CMakeLists.txt#L5) · [独立 Demo 实测](#构建公开-api-与-demo)
-- [x] 地图坐标转换通过测试。[worldToGrid 与 gridToWorld 测试](../tests/test_grid_map.cpp#L31)
+- [x] 地图坐标转换通过测试。[worldToGrid 与 gridToWorld 测试](../tests/test_grid_map.cpp)
 - [x] 车辆运动学模型通过测试。[车辆几何、直线及圆弧测试](../tests/test_motion_model.cpp#L39)
 - [x] 前进与倒车均能正确传播状态。[双向直线与圆弧传播测试](../tests/test_motion_model.cpp#L86) · [倒车场景](#综合场景)
 - [x] 碰撞检测考虑车身尺寸。[车身角点碰撞测试](../tests/test_collision_checker.cpp#L23) · [两种通道宽度](#综合场景)
-- [x] 运动原语中间轨迹参与碰撞检查。[原语中间和端点测试](../tests/test_collision_checker.cpp#L166) · [规划器拒绝穿越障碍的原语](../tests/test_planner.cpp#L173)
-- [x] Hybrid A* 能够完成基本路径搜索。[基本搜索测试](../tests/test_planner.cpp#L74) · [场景 A](#综合场景)
+- [x] 运动原语中间轨迹参与碰撞检查。[原语中间和端点测试](../tests/test_collision_checker.cpp#L166) · [规划器拒绝穿越单格厚度的墙](../tests/test_planner.cpp#L262)
+- [x] Hybrid A* 能够完成基本路径搜索。[基本搜索测试](../tests/test_planner.cpp#L132) · [场景 A](#综合场景)
 - [x] 代价函数包含已设计的代价项。[转移代价测试](../tests/test_state_cost.cpp#L155)
 - [x] 搜索状态键能够正确处理动作历史。[方向和转向历史测试](../tests/test_state_cost.cpp#L126)
 - [x] 路径重建输出连续路径。[路径逐段验证](../tests/scenario_test_utils.hpp#L68) · [独立圆弧与扫掠结果](#综合场景)
-- [x] 结果包含必要统计信息。[PlanResult 定义](../include/hybrid_astar/types.hpp#L86) · [混合挡位统计测试](../tests/test_planner.cpp#L392) · [实测统计](#综合场景)
+- [x] 结果包含必要统计信息。[PlanResult 定义](../include/hybrid_astar/types.hpp#L86) · [混合挡位统计测试](../tests/test_planner.cpp#L557) · [实测统计](#综合场景)
 - [x] 五类综合场景均有测试记录。[场景 A–E 的双模式结果](#综合场景)
-- [x] Python 可视化工具能够展示地图和路径。[绘图代码](../tools/visualize.py#L192) · [PNG 实测](#构建公开-api-与-demo)
+- [x] Python 可视化工具能够展示地图和路径。[绘图代码](../tools/visualize.py#L196) · [PNG 实测](#构建公开-api-与-demo)
 - [x] README 能指导他人构建并运行 Demo。[README 构建和使用说明](../README.md#构建和测试) · [命令实测](#构建公开-api-与-demo)
 - [x] 关键模块和算法设计有文档记录。[需求与架构](requirements_architecture.md) · [算法说明](algorithm_notes.md)

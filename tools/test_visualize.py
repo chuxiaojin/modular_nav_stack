@@ -1,5 +1,6 @@
 import contextlib
 import io
+import importlib.util
 from pathlib import Path
 import sys
 import tempfile
@@ -7,7 +8,7 @@ from types import ModuleType
 import unittest
 from unittest.mock import patch
 
-from tools.visualize import _direction_runs, _sample_poses, load_map, load_path, load_summary, main
+from tools.visualize import _direction_runs, _footprint, _sample_poses, load_map, load_path, load_summary, main
 
 
 MAP_METADATA = "# width=3,height=2,resolution=0.5,origin_x=-1.25,origin_y=3\n"
@@ -18,6 +19,7 @@ SUMMARY = (
     "status=SUCCESS\nmessage=note=a\\nsecond line\n"
     "vehicle_wheelbase=2.5\nvehicle_width=1.8\n"
     "vehicle_front_overhang=0.8\nvehicle_rear_overhang=0.7\n"
+    "safety_margin=0.2\ngoal_x=-0.6\ngoal_y=3.6\ngoal_yaw=0.3\n"
 )
 INSTALL_COMMAND = "python3 -m pip install -r requirements-visualization.txt"
 
@@ -170,6 +172,46 @@ class VisualizeTests(unittest.TestCase):
             with self.subTest(line=line):
                 with self.assertRaises(ValueError):
                     load_summary(self.write_fixture("summary.txt", SUMMARY + line))
+
+    def test_footprint_includes_margin_on_each_edge(self):
+        rear, length, width = _footprint(load_summary(self.write_fixture("summary.txt", SUMMARY)))
+        for actual, expected in zip((-rear, length - rear, -width / 2, width / 2),
+                                    (-0.9, 3.5, -1.1, 1.1)):
+            self.assertAlmostEqual(actual, expected)
+
+    def test_footprint_rejects_invalid_margin(self):
+        for margin in ("-0.1", "nan", "inf", "1.7e308"):
+            with self.subTest(margin=margin), self.assertRaises(ValueError):
+                fixture = self.write_fixture("summary.txt", SUMMARY.replace("margin=0.2", f"margin={margin}"))
+                _footprint(load_summary(fixture))
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "requires visualization dependencies")
+    def test_plot_marks_requested_goal_endpoint_and_inflated_footprints(self):
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib import pyplot
+
+        args = self.cli_args() + ["--show-footprints"]
+        self.write_fixture("summary.txt", SUMMARY)
+        markers = {}
+        footprints = []
+
+        def read_rendered_artists():
+            axes = pyplot.gca()
+            for line in axes.lines:
+                if len(line.get_xdata()) == 1:
+                    markers[line.get_label()] = (line.get_xdata()[0], line.get_ydata()[0])
+            for rectangle in axes.patches:
+                footprints.append((*rectangle.get_xy(), rectangle.get_width(), rectangle.get_height()))
+
+        with patch.object(pyplot, "show", read_rendered_artists):
+            self.assertEqual(main(args), 0)
+        self.assertEqual(markers, {"Start": (-1, 3.25), "Path endpoint": (-0.75, 3.5),
+                                   "Requested goal": (-0.6, 3.6)})
+        self.assertEqual(len(footprints), 3)
+        for footprint in footprints:
+            for actual, expected in zip(footprint, (-0.9, -1.1, 4.4, 2.2)):
+                self.assertAlmostEqual(actual, expected)
 
     def test_main_returns_zero_for_help_and_two_for_misuse(self):
         with patch.dict(sys.modules, {"matplotlib": None}):

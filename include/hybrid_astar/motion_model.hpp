@@ -18,9 +18,9 @@ struct MotionPrimitive {
 Pose2D propagate(const Pose2D& start, Direction direction, double steering_angle,
                  double arc_length, const VehicleModel& vehicle);
 
-// Includes the start with normalized yaw and the propagated endpoint. The bound
+// Includes the start with normalized yaw, half-arc pose and propagated endpoint. The bound
 // applies to all points of the footprint inflated by safety_margin. A rounding
-// violation triggers one extra equal subdivision. Throws std::range_error when
+// violation triggers a further subdivision of each half. Throws std::range_error when
 // world coordinates overflow or the refined samples still exceed the bound.
 MotionPrimitive samplePrimitive(const Pose2D& start, Direction direction, double steering_angle,
                                 double arc_length, const VehicleModel& vehicle,

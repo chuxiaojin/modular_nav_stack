@@ -1,6 +1,7 @@
 #include "hybrid_astar/heuristic.hpp"
 
 #include "hybrid_astar/math_utils.hpp"
+#include "planning_work.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -50,9 +51,23 @@ double EuclideanHeuristic::estimate(const Pose2D& pose) const noexcept
 }
 
 ObstacleAwareHeuristic::ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, bool unknown_is_obstacle)
-    : map_(map), goal_(goal), unknown_is_obstacle_(unknown_is_obstacle), euclidean_(goal),
-      distances_(map.cells().size(), std::numeric_limits<double>::infinity())
+    : ObstacleAwareHeuristic(map, goal, unknown_is_obstacle, {})
 {
+}
+
+ObstacleAwareHeuristic::ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, bool unknown_is_obstacle,
+                                               const std::function<void()>& check)
+    : map_(map), goal_(goal), unknown_is_obstacle_(unknown_is_obstacle), euclidean_(goal)
+{
+    const auto size = map.cells().size();
+    distances_.reserve(size);
+    while (distances_.size() < size) {
+        if (check) {
+            check();
+        }
+        const auto count = std::min<std::size_t>(4096, size - distances_.size());
+        distances_.insert(distances_.end(), count, std::numeric_limits<double>::infinity());
+    }
     const auto width = map.width();
     const auto can_enter = [&](std::size_t x, std::size_t y) { return traversable(y * width + x); };
     const auto target = map.worldToGrid(goal.x, goal.y);
@@ -68,7 +83,11 @@ ObstacleAwareHeuristic::ObstacleAwareHeuristic(const GridMap& map, Pose2D goal, 
     const double orthogonal = map.resolution();
     const double diagonal = orthogonal * std::sqrt(2.0);
 
+    std::size_t popped = 0;
     while (!open.empty()) {
+        if (popped++ % 256 == 0 && check) {
+            check();
+        }
         const auto [distance, index] = open.top();
         open.pop();
         if (distance != distances_[index]) {
@@ -109,6 +128,12 @@ bool ObstacleAwareHeuristic::traversable(std::size_t index) const noexcept
 bool ObstacleAwareHeuristic::isDefinitelyDisconnected(const Pose2D& start,
                                                       double position_tolerance) const noexcept
 {
+    return disconnected(start, position_tolerance, {});
+}
+
+bool ObstacleAwareHeuristic::disconnected(const Pose2D& start, double position_tolerance,
+                                          const std::function<void()>& check) const
+{
     const auto root = map_.worldToGrid(start.x, start.y);
     const auto target = map_.worldToGrid(goal_.x, goal_.y);
     if (!root || !target || !std::isfinite(position_tolerance) || position_tolerance < 0.0) {
@@ -129,6 +154,9 @@ bool ObstacleAwareHeuristic::isDefinitelyDisconnected(const Pose2D& start,
         return false;
     }
     for (std::size_t i = 0; i < distances_.size(); ++i) {
+        if (i % 256 == 0 && check) {
+            check();
+        }
         if (!std::isfinite(distances_[i]) && traversable(i)) {
             const double dx = cellAxisDistance(i % width, map_.originX(), map_.resolution(), goal_.x);
             const double dy = cellAxisDistance(i / width, map_.originY(), map_.resolution(), goal_.y);
@@ -161,6 +189,19 @@ std::unique_ptr<Heuristic> makeHeuristic(HeuristicType type, const GridMap& map,
         return std::make_unique<ObstacleAwareHeuristic>(map, goal, unknown_is_obstacle);
     }
     throw std::invalid_argument("unsupported heuristic type");
+}
+
+std::pair<std::unique_ptr<Heuristic>, bool> detail::HeuristicPreparation::prepare(
+    const GridMap& map, const Pose2D& start, const Pose2D& goal, const PlannerConfig& config,
+    const std::function<void()>& check)
+{
+    if (config.heuristic_type == HeuristicType::ObstacleAware) {
+        std::unique_ptr<ObstacleAwareHeuristic> field(
+            new ObstacleAwareHeuristic(map, goal, config.unknown_is_obstacle, check));
+        const bool disconnected = field->disconnected(start, config.position_tolerance, check);
+        return {std::move(field), disconnected};
+    }
+    return {makeHeuristic(config.heuristic_type, map, goal, config.unknown_is_obstacle), false};
 }
 
 }  // namespace hybrid_astar

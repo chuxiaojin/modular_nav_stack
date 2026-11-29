@@ -1,6 +1,8 @@
 #include "hybrid_astar/planner.hpp"
 #include "hybrid_astar/motion_model.hpp"
 #include "search_context.hpp"
+#include "planning_work.hpp"
+#include "scenario_sweep.hpp"
 #include "test_support.hpp"
 
 #include <chrono>
@@ -49,6 +51,62 @@ void testRelaxationReopensCheaperArrivalAndDiscardsStaleEntry()
     CHECK(context.tryRelax(key, 8.0, node));
     CHECK(!context.isCurrent(key, 10.0));
     CHECK(context.isCurrent(key, 8.0));
+}
+
+void testExtremePriorityAndDuplicateRelaxation()
+{
+    const StateKey key{2, 2, 0, Direction::Forward, 1};
+    const double max = std::numeric_limits<double>::max();
+    SearchContext context;
+    SearchNode node{};
+    node.h = max;
+    CHECK(context.tryRelax(key, max, node));
+    CHECK(std::isfinite(context.open.top().f));
+    CHECK(context.open.top().f > max);
+    CHECK(!context.tryRelax(key, max, node));
+    CHECK(context.nodes.size() == 1);
+    context.markExpanded(key, max);
+    CHECK(context.tryRelax(key, std::nextafter(max, 0.0), node));
+    CHECK(!context.isCurrent(key, max));
+}
+
+void testNonfiniteCandidatesNeverEnterQueue()
+{
+    const StateKey key{};
+    for (double invalid : {std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+        SearchContext context;
+        SearchNode node{};
+        CHECK(!context.tryRelax(key, invalid, node));
+        node.h = invalid;
+        CHECK(!context.tryRelax(key, 0.0, node));
+        CHECK(context.open.empty() && context.nodes.empty());
+    }
+}
+
+void testSaturatedPriorityKeepsDuplicateRelaxationStrict()
+{
+    const StateKey key{};
+    const auto largest = std::numeric_limits<long double>::max();
+    CHECK(addCosts(largest, largest) == largest);
+    SearchContext context;
+    SearchNode node{};
+    node.h = std::numeric_limits<double>::max();
+    CHECK(context.tryRelax(key, largest, node));
+    CHECK(context.open.top().f == largest);
+    CHECK(!context.tryRelax(key, largest, node));
+    CHECK(context.nodes.size() == 1);
+}
+
+void testExtremeReverseCostStillFindsFiniteLengthPath()
+{
+    PlannerConfig config;
+    config.steering_fractions = {0};
+    config.primitive_length = 2;
+    config.cost_weights.reverse = std::numeric_limits<double>::max();
+    const auto result = HybridAStarPlanner(config, vehicle).plan(clearMap(), {8, 2, 0}, {4, 2, 0});
+    CHECK(result.status == PlanStatus::SUCCESS);
+    CHECK_NEAR(result.reverse_distance, 4.0, 1e-12);
 }
 
 void checkSampledSegments(const std::vector<PathPoint>& path)
@@ -154,6 +212,24 @@ void testEqualCostChoicesFollowConfiguredSteeringOrder()
     CHECK(result.path.front().steering_angle == -vehicle.max_steering_angle);
 }
 
+void testRootActionHasNoGearOrSteeringChangeCost()
+{
+    PlannerConfig config;
+    config.max_expansions = 1;
+    config.position_tolerance = config.yaw_tolerance = 1e-8;
+    config.steering_fractions = {0, 1};
+    config.cost_weights.gear_switch = config.cost_weights.steering_change = 1e20;
+    const Pose2D start{3, 3, 0};
+    const auto goal = propagate(start, Direction::Forward, vehicle.max_steering_angle, 0.5, vehicle);
+    // With no history penalty, an expensive curved arrival loses to the straight step.
+    config.cost_weights.steering = 2;
+    CHECK(HybridAStarPlanner(config, vehicle).plan(clearMap(), start, goal).status ==
+          PlanStatus::MAX_EXPANSIONS_REACHED);
+    // With no steering magnitude penalty either, that same curved arrival wins.
+    config.cost_weights.steering = 0;
+    CHECK(HybridAStarPlanner(config, vehicle).plan(clearMap(), start, goal).success());
+}
+
 void testEqualCostDirectionsPreferForward()
 {
     PlannerConfig config;
@@ -181,6 +257,37 @@ void testRejectsPrimitiveThatCrossesOccupiedCell()
     const auto result = HybridAStarPlanner(config, vehicle).plan(map, {2, 2, 0}, {6, 2, 0});
     CHECK(result.status == PlanStatus::NO_PATH_FOUND);
     CHECK(result.path.empty());
+}
+
+void testThinWallAndCoarseSamplingBound()
+{
+    const VehicleModel tiny{0.001, 0.002, 0, 0, 0.3};
+    PlannerConfig config;
+    config.steering_fractions = {0};
+    config.primitive_length = 0.5;
+    config.position_tolerance = 0.001;
+    const Pose2D start{0.155, 0.105, 0}, goal{0.655, 0.105, 0};
+    for (double bound : {0.1, 2.0}) {
+        config.max_body_point_motion = bound;
+        const HybridAStarPlanner planner(config, tiny);
+        std::vector<CellState> cells(90 * 20, CellState::Free);
+        for (int y = 0; y < 20; ++y) {
+            cells[y * 90 + 42] = CellState::Occupied;
+        }
+        const GridMap wall(90, 20, 0.01, 0, 0, cells);
+        const auto blocked = planner.plan(wall, start, goal);
+        CHECK(blocked.status == PlanStatus::NO_PATH_FOUND);
+        CHECK(blocked.path.empty());
+
+        cells[10 * 90 + 42] = CellState::Free;
+        const GridMap opening(90, 20, 0.01, 0, 0, cells);
+        const auto result = planner.plan(opening, start, goal);
+        CHECK(result.success());
+        for (std::size_t i = 1; i < result.path.size(); ++i) {
+            CHECK(result.path[i].x - result.path[i - 1].x <= opening.resolution());
+        }
+        scenario_test::sweep::checkPath(result, opening, tiny, config);
+    }
 }
 
 void checkFailure(const PlanResult& result)
@@ -389,6 +496,64 @@ void testTimerExpiresBeforeFirstExpansion()
     CHECK(result.planning_time_ms >= 1e-6);
 }
 
+template <PlanningStage stop, int limit>
+void testDeadlineCheckpoint()
+{
+    using Stage = PlanningStage;
+    const auto map = clearMap();
+    PlannerConfig config;
+    config.heuristic_type = HeuristicType::ObstacleAware;
+    config.max_body_point_motion = 0.0001;
+    config.max_planning_time = std::chrono::milliseconds(1);
+    config.steering_fractions = {0};
+    const Pose2D start{2, 2, 0}, goal{2.5, 2, 0};
+    int visits = 0;
+    const auto clock = [&](Stage stage) {
+        if (stage == stop) ++visits;
+        const auto ticks = visits >= limit ? config.max_planning_time : std::chrono::nanoseconds{0};
+        return std::chrono::steady_clock::time_point{ticks};
+    };
+    const auto result = planWithClock(config, vehicle, map, start, goal, clock);
+    CHECK(result.status == PlanStatus::TIMEOUT);
+    checkFailure(result);
+    CHECK(visits == limit);
+    CHECK(result.expanded_nodes == (stop == Stage::Field ? 0u : 1u));
+}
+
+void testRootGoalBypassesFieldWork()
+{
+    using Stage = PlanningStage;
+    PlannerConfig config;
+    config.heuristic_type = HeuristicType::ObstacleAware;
+    const auto map = clearMap();
+    const Pose2D start{2, 2, 0};
+    int work_visits = 0;
+    const auto immediate = planWithClock(config, vehicle, map, start, start, [&](Stage stage) {
+        if (stage != Stage::Start && stage != Stage::Finish) ++work_visits;
+        return std::chrono::steady_clock::time_point{};
+    });
+    CHECK(immediate.success());
+    CHECK(immediate.expanded_nodes == 0);
+    CHECK(work_visits == 0);
+}
+
+void testTimeLimitBeforeFinalSuccess()
+{
+    PlannerConfig config;
+    config.max_planning_time = std::chrono::milliseconds(1);
+    config.steering_fractions = {0};
+    const auto map = clearMap();
+    const Pose2D start{2, 2, 0}, goal{2.5, 2, 0};
+    const auto result = planWithClock(config, vehicle, map, start, goal, [&](PlanningStage stage) {
+        const auto ticks = stage == PlanningStage::Finish ? config.max_planning_time
+                                                          : std::chrono::nanoseconds{0};
+        return std::chrono::steady_clock::time_point{ticks};
+    });
+    CHECK(result.status == PlanStatus::TIMEOUT);
+    CHECK(result.expanded_nodes == 1);
+    checkFailure(result);
+}
+
 void testMixedGearPathStatisticsUseArcLengths()
 {
     PlannerConfig config;
@@ -460,10 +625,15 @@ int main()
     int status = EXIT_SUCCESS;
     for (const auto test : {testOpenListOrdersByFThenHThenInsertion,
                            testRelaxationReopensCheaperArrivalAndDiscardsStaleEntry,
+                           testExtremePriorityAndDuplicateRelaxation, testNonfiniteCandidatesNeverEnterQueue,
+                           testSaturatedPriorityKeepsDuplicateRelaxationStrict,
+                           testExtremeReverseCostStillFindsFiniteLengthPath,
                            testRepeatableOpenMapPath, testImmediateGoalReturnsCanonicalStartYaw,
                            testReversePathChangesOutgoingSteeringAtBoundary,
                            testEqualCostChoicesFollowConfiguredSteeringOrder, testEqualCostDirectionsPreferForward,
-                           testRejectsPrimitiveThatCrossesOccupiedCell, testRejectsUnsupportedHeuristic,
+                           testRootActionHasNoGearOrSteeringChangeCost,
+                           testRejectsPrimitiveThatCrossesOccupiedCell, testThinWallAndCoarseSamplingBound,
+                           testRejectsUnsupportedHeuristic,
                            testObstacleGuidanceReducesExpansionsOnWallMap,
                            testInvalidPosesPrecedeCollisionAndTimeout, testInvalidVehicleFailsBeforeEndpointChecks,
                            testInflatedFootprintOverflowIsInvalidInput, testInvalidConfigFailsBeforeImmediateSuccess,
@@ -473,6 +643,9 @@ int main()
                            testObstacleAwareAllowsReachableGoalToleranceAcrossWall,
                            testExpansionCapAllowsExactlyOneExpansion,
                            testRootWithinToleranceNeedsNoExpansionBudget, testTimerExpiresBeforeFirstExpansion,
+                           testDeadlineCheckpoint<PlanningStage::Field, 3>, testDeadlineCheckpoint<PlanningStage::Sampling, 3>,
+                           testDeadlineCheckpoint<PlanningStage::Goal, 1>, testDeadlineCheckpoint<PlanningStage::Goal, 2>,
+                           testRootGoalBypassesFieldWork, testTimeLimitBeforeFinalSuccess,
                            testMixedGearPathStatisticsUseArcLengths,
                            testInternalSamplingFailureDoesNotEscapePlan}) {
         if (test_support::run(test) != EXIT_SUCCESS) {
