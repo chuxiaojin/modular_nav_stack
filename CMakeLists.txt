@@ -43,4 +43,8 @@ if(BUILD_TESTING)
         "-DDEMO_EXECUTABLE=$<TARGET_FILE:basic_demo>"
         "-DDEMO_OUTPUT_DIR:PATH=${CMAKE_CURRENT_BINARY_DIR}/demo output contract"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_demo_output.cmake")
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME visualize_parser
+        COMMAND "${Python3_EXECUTABLE}" -m unittest tools/test_visualize.py -v
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
