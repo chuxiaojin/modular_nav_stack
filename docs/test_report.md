@@ -2,7 +2,7 @@
 
 ## 验证基线
 
-验证的源代码提交为 `9b02326a80924d93bfc57dc7d8cea35a0c21d1b6`。本报告所在的后续文档提交增加了 README 示例的 CTest 构建规则。规划库、Demo、绘图代码和已有测试均使用上述源代码基线。
+验证的源代码提交为 `9b02326a80924d93bfc57dc7d8cea35a0c21d1b6`。后续文档提交增加了 README 示例的 CTest 构建规则和可按需运行的独立扫掠复核。规划库、Demo、绘图代码及场景夹具均使用上述基线。
 
 | 环境 | 实测版本 |
 | --- | --- |
@@ -89,7 +89,7 @@ test -s build/demo-output/plan.png
 | D 窄通道 | 30 × 20 | (3, 5.25, 0) | (12, 5.25, 0) | 第 15 列为墙，第 10 行为 0.5 m 开口 |
 | E 封闭目标 | 30 × 30 | (2, 2, 0) | (10.75, 10.75, 0) | 目标位于由行、列索引 17 和 25 围成的墙内 |
 
-实测值来自同一 Debug 库。验收时在构建目录复制场景测试与夹具，将夹具中唯一的启发式选择分别设为两种模式，并输出状态名及统计。每个用例规划两次。下表耗时为各用例首次 `plan()` 调用的单次读数，包含该调用的启发式准备和路径重建耗时。终点误差用实际终点计算，失败行中的零值为返回结构的初始值。失败路径为空，扫掠检查不适用。[场景测试](../tests/test_scenarios.cpp) · [场景校验](../tests/scenario_test_utils.hpp#L68)
+下表是同一 Debug 库的验收读数。两种模式共用场景夹具，每个用例规划两次。耗时为首次 `plan()` 调用的单次读数，包含该调用的启发式准备和路径重建耗时。终点误差用实际终点计算，失败行中的零值为返回结构的初始值。失败路径为空，扫掠检查不适用。[场景测试](../tests/test_scenarios.cpp) · [场景校验](../tests/scenario_test_utils.hpp#L68)
 
 | 场景 | 启发式 | 状态 | 耗时 (ms) | 长度 (m) | 扩展数 | 倒车 (m) | 换挡 | 位置误差 (m) | 航向误差 (rad) | 独立扫掠 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -108,22 +108,19 @@ test -s build/demo-output/plan.png
 
 每种模式的六个用例均得到预期状态，其中四个可达用例返回成功。两个窄通道用例和欧氏模式的 E 用尽队列。障碍模式下的 E 由连通性检查提前结束。欧氏模式的 E 本次耗时约 25.6 s，距离 30 s 上限较近。
 
-所有成功结果先由场景测试复核终点容差、逐段运动学、车身扫掠采样和统计。验收时另用独立圆弧积分复算每段终点，坐标与航向容差为 `1e-10`。独立扫掠将弧段划成至多 0.005 m 的子段，以中点处车身矩形加上 $(1+|\kappa|\rho)\times\text{子段弧长}/2$ 的位移界及 `1e-10 m` 的数值余量包住每段扫掠，再将矩形依次沿各占用格的四条边裁剪，检查无重叠且全部在地图内。圆弧积分和裁剪均在验收程序内计算。八个成功用例的首次及重复路径均通过。
+所有成功结果先由场景测试复核终点容差、逐段运动学、车身扫掠采样和统计。独立复核从公开的路径和地图数据积分每段圆弧，坐标与航向容差为 `1e-10`。它将弧段划成至多 0.005 m 的子段，以中点处车身矩形加上 $(1+|\kappa|\rho)\times\text{子段弧长}/2$ 的位移界及 `1e-10 m` 的数值余量包住每段扫掠，再将矩形依次沿各占用格的四条边裁剪，检查无重叠且全部在地图内。八个成功用例的首次及重复路径均通过。复核还使用一条起点、中点和终点均无碰撞的合成弧段，确认能够检出它在采样区间内经过的障碍。[独立圆弧与扫掠实现](../tests/scenario_sweep.hpp)
 
-每种模式的重复调用逐点比较坐标、航向、方向、转向和累积弧长，并比较状态、扩展数、路径长、倒车距离、换挡次数及终点误差，所有比较均相等。C 的整条路径为倒车，换挡次数为零。独立的前进再倒车用例确认两段弧长、倒车距离和一次换挡。[场景的重复检查](../tests/test_scenarios.cpp#L27) · [路径点比较](../include/hybrid_astar/types.hpp#L68) · [混合挡位统计测试](../tests/test_planner.cpp#L392)
+每种模式的重复调用逐点比较坐标、航向、方向、转向和累积弧长，并比较状态、扩展数、路径长、倒车距离、换挡次数及终点误差，所有比较均相等。C 的整条路径为倒车，换挡次数为零。独立的前进再倒车用例确认两段弧长、倒车距离和一次换挡。[场景的重复检查](../tests/test_scenarios.cpp#L47) · [路径点比较](../include/hybrid_astar/types.hpp#L68) · [混合挡位统计测试](../tests/test_planner.cpp#L392)
 
-可用以下命令重跑同一套场景夹具的状态、逐段运动学、扫掠采样与重复性断言。
+从干净检出的仓库根目录运行以下命令即可重跑两个启发式的状态、统计、重复性和独立扫掠验证。Release 构建可缩短复跑时间，耗时会随构建类型和机器负载变化。
 
 ```sh
-ctest --preset ubuntu-debug -R '^scenarios$' -V
-mkdir -p build/scenarios-euclidean
-cp tests/test_scenarios.cpp build/scenarios-euclidean/
-sed 's/HeuristicType::ObstacleAware/HeuristicType::Euclidean/' \
-    tests/scenario_test_utils.hpp > build/scenarios-euclidean/scenario_test_utils.hpp
-c++ -std=c++17 -Iinclude -Itests build/scenarios-euclidean/test_scenarios.cpp \
-    build/ubuntu-debug/libhybrid_astar.a -o build/scenarios-euclidean/test_scenarios
-./build/scenarios-euclidean/test_scenarios
+cmake -S . -B build/scenario-audit -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/scenario-audit --target test_scenarios
+./build/scenario-audit/test_scenarios --audit
 ```
+
+`--audit` 分别输出 `heuristic=obstacle` 和 `heuristic=euclidean` 的结果。每个成功用例在首次及重复路径均通过独立检查后输出 `Independent kinematics and sweep (first + repeat): PASS`。默认 CTest 运行障碍模式的场景测试。[`--audit` 入口](../tests/test_scenarios.cpp#L167)
 
 ## 规划状态覆盖
 
