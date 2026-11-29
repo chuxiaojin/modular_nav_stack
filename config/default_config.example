@@ -1,0 +1,20 @@
+# PlannerConfig 初始实验基线。请在 C++ 中设置字段，本文件仅供查阅。
+# 车辆参数由调用方通过 VehicleModel 单独提供。
+
+theta_bins = 72
+steering_fractions = [-1.0, -0.5, 0.0, 0.5, 1.0]
+primitive_length = 0.5       # m
+max_body_point_motion = 0.1  # m per sample interval
+safety_margin = 0.0          # m per side
+position_tolerance = 0.3     # m
+yaw_tolerance = 10.0 * pi / 180.0  # rad
+
+cost_weights.reverse = 1.0
+cost_weights.steering = 0.1
+cost_weights.gear_switch = 5.0
+cost_weights.steering_change = 0.2
+
+max_expansions = 200000
+max_planning_time = 5000000000  # ns (5 s)
+unknown_is_obstacle = true
+heuristic_type = Euclidean

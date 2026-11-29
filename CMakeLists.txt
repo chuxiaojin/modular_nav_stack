@@ -37,6 +37,19 @@ if(BUILD_TESTING)
     add_hybrid_astar_test(planner tests/test_planner.cpp)
     add_hybrid_astar_test(scenarios tests/test_scenarios.cpp)
     target_include_directories(test_planner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+    set(readme "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${readme}")
+    file(READ "${readme}" readme_contents)
+    string(REPLACE "\r\n" "\n" readme_contents "${readme_contents}")
+    if(NOT readme_contents MATCHES "```cpp\n([^`]+)\n```")
+        message(FATAL_ERROR "README.md must contain the public API example in a cpp code block")
+    endif()
+    set(readme_example "${CMAKE_CURRENT_BINARY_DIR}/readme_example.cpp")
+    file(GENERATE OUTPUT "${readme_example}" CONTENT "${CMAKE_MATCH_1}\n")
+    set_source_files_properties("${readme_example}" PROPERTIES GENERATED TRUE)
+    add_hybrid_astar_test(readme_example "${readme_example}")
+
     add_test(NAME basic_demo_runs COMMAND basic_demo
         --output-dir "${CMAKE_CURRENT_BINARY_DIR}/basic-demo-output")
     add_test(NAME demo_output COMMAND ${CMAKE_COMMAND}
