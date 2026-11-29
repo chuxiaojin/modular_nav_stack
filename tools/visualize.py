@@ -90,8 +90,6 @@ def load_map(filename: str | Path) -> MapData:
 
         rows = []
         for line_number, line in enumerate(source, start=2):
-            if not line.strip():
-                continue
             if len(rows) == height:
                 raise ValueError(f"map contains more than {height} rows")
             fields = line.rstrip("\n").split(",")
@@ -113,11 +111,13 @@ def load_path(filename: str | Path) -> list[PathRecord]:
         with Path(filename).open(encoding="utf-8", newline="") as source:
             reader = csv.reader(source, strict=True)
             header = next(reader, [])
-            if len(header) != len(PATH_COLUMNS) or set(header) != set(PATH_COLUMNS):
-                raise ValueError(f"path header must contain {', '.join(PATH_COLUMNS)}")
+            if tuple(header) != PATH_COLUMNS:
+                raise ValueError(f"path header must be {','.join(PATH_COLUMNS)}")
 
             previous_length = 0.0
             for fields in reader:
+                if points and points[-1].direction == 0:
+                    raise ValueError("path direction may be 0 only on the terminal record")
                 if len(fields) != len(header):
                     raise ValueError(f"path line {reader.line_num} must contain {len(header)} fields")
                 row = dict(zip(header, fields))
@@ -189,9 +189,7 @@ def _sample_poses(points, limit):
     return [points[index * (len(points) - 1) // (limit - 1)] for index in range(limit)]
 
 
-def _plot(grid, points, footprint, output):
-    import matplotlib
-
+def _plot(matplotlib, grid, points, footprint, output):
     if output is not None:
         matplotlib.use("Agg")
     from matplotlib import pyplot as plt
@@ -277,11 +275,17 @@ def main(argv=None) -> int:
         if not (math.isfinite(right) and math.isfinite(top) and left < right and bottom < top):
             raise ValueError("map extent must have finite, positive spans")
         footprint = _load_footprint(args.path.with_name("summary.txt")) if args.show_footprints else None
-        _plot(grid, points, footprint, args.output)
-    except ImportError:
-        print("visualize: Matplotlib could not be imported. Install it with:", file=sys.stderr)
-        print("python3 -m pip install -r requirements-visualization.txt", file=sys.stderr)
-        return 1
+
+        try:
+            import matplotlib
+        except ModuleNotFoundError as error:
+            if error.name != "matplotlib":
+                raise
+            print("visualize: Matplotlib could not be imported. Install it with:", file=sys.stderr)
+            print("python3 -m pip install -r requirements-visualization.txt", file=sys.stderr)
+            return 1
+
+        _plot(matplotlib, grid, points, footprint, args.output)
     except Exception as error:
         print(f"visualize: {error}", file=sys.stderr)
         return 1

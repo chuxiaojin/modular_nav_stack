@@ -3,10 +3,11 @@ import io
 from pathlib import Path
 import sys
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 
-from tools.visualize import load_map, load_path, load_summary, main
+from tools.visualize import _direction_runs, _sample_poses, load_map, load_path, load_summary, main
 
 
 MAP_METADATA = "# width=3,height=2,resolution=0.5,origin_x=-1.25,origin_y=3\n"
@@ -75,6 +76,12 @@ class VisualizeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_map(self.write_fixture("map.csv", MAP_METADATA + rows))
 
+    def test_load_map_rejects_blank_rows(self):
+        for rows in ("0,1,2\n\n2,1,0\n", "0,1,2\n \t\n2,1,0\n"):
+            with self.subTest(rows=rows):
+                with self.assertRaises(ValueError):
+                    load_map(self.write_fixture("map.csv", MAP_METADATA + rows))
+
     def test_load_path_parses_all_columns_and_directions(self):
         points = load_path(self.write_fixture("path.csv", PATH_HEADER + PATH_ROWS))
         first = points[0]
@@ -91,6 +98,7 @@ class VisualizeTests(unittest.TestCase):
             "x,y,yaw,direction,accumulated_length\n",
             PATH_HEADER.replace("steering_angle", "direction"),
             PATH_HEADER.rstrip("\n") + ",extra\n",
+            "y,x,yaw,direction,steering_angle,accumulated_length\n",
         ):
             with self.subTest(header=header):
                 with self.assertRaises(ValueError):
@@ -113,6 +121,42 @@ class VisualizeTests(unittest.TestCase):
             with self.subTest(rows=rows):
                 with self.assertRaises(ValueError):
                     load_path(self.write_fixture("path.csv", PATH_HEADER + rows))
+
+    def test_load_path_rejects_zero_direction_before_terminal(self):
+        rows = "0,0,0,1,0,0\n1,0,0,0,0,1\n2,0,0,0,0,2\n"
+        with self.assertRaises(ValueError):
+            load_path(self.write_fixture("path.csv", PATH_HEADER + rows))
+
+    def test_direction_runs_include_switches_and_terminal_edge(self):
+        rows = (
+            "0,1,0,1,0,0\n1,1,0,1,0,1\n2,1,0,-1,0,2\n"
+            "1,2,0,-1,0,3\n0,2,0,1,0,4\n1,3,0,1,0,5\n2,3,0,0,0,6\n"
+        )
+        points = load_path(self.write_fixture("path.csv", PATH_HEADER + rows))
+        runs = [(direction, [(point.x, point.y) for point in run])
+                for direction, run in _direction_runs(points)]
+        self.assertEqual(runs, [
+            (1, [(0, 1), (1, 1), (2, 1)]),
+            (-1, [(2, 1), (1, 2), (0, 2)]),
+            (1, [(0, 2), (1, 3), (2, 3)]),
+        ])
+
+    def test_sample_poses_limits_headings_and_footprints_but_keeps_endpoints(self):
+        rows = (
+            "0,0,0,1,0,0\n1,0,0,1,0,1\n2,0,0,1,0,2\n3,0,0,1,0,3\n4,0,0,1,0,4\n"
+            "5,0,0,1,0,5\n6,0,0,1,0,6\n7,0,0,1,0,7\n8,0,0,1,0,8\n9,0,0,1,0,9\n"
+            "10,0,0,1,0,10\n11,0,0,1,0,11\n12,0,0,1,0,12\n13,0,0,1,0,13\n14,0,0,1,0,14\n"
+            "15,0,0,1,0,15\n16,0,0,1,0,16\n17,0,0,1,0,17\n18,0,0,1,0,18\n19,0,0,1,0,19\n"
+            "20,0,0,1,0,20\n21,0,0,1,0,21\n22,0,0,1,0,22\n23,0,0,1,0,23\n24,0,0,1,0,24\n"
+            "25,0,0,0,0,25\n"
+        )
+        points = load_path(self.write_fixture("path.csv", PATH_HEADER + rows))
+        for limit in (24, 8):
+            with self.subTest(limit=limit):
+                sample = _sample_poses(points, limit)
+                self.assertEqual(len(sample), limit)
+                self.assertEqual((sample[0].x, sample[-1].x), (0, 25))
+                self.assertEqual(sorted({pose.x for pose in sample}), [pose.x for pose in sample])
 
     def test_load_summary_preserves_strings_and_equals_in_values(self):
         summary = load_summary(self.write_fixture("summary.txt", SUMMARY + "empty=\n"))
@@ -155,3 +199,29 @@ class VisualizeTests(unittest.TestCase):
                 self.assertNotEqual(main(self.cli_args() + ["--show-footprints"]), 0)
         self.assertIn(INSTALL_COMMAND, stderr.getvalue().splitlines())
         self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_main_reports_plot_import_errors_with_the_underlying_diagnostic(self):
+        args = self.cli_args()
+        for error in (
+            ImportError("could not initialize pyplot"),
+            ModuleNotFoundError("missing backend module", name="matplotlib.backends.backend_agg"),
+        ):
+            with self.subTest(error=error):
+                with patch.dict(sys.modules, {"matplotlib": ModuleType("matplotlib")}):
+                    with patch("tools.visualize._plot", side_effect=error):
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            self.assertNotEqual(main(args), 0)
+                self.assertEqual(stderr.getvalue(), f"visualize: {error}\n")
+
+    def test_main_reports_missing_transitive_dependency_during_matplotlib_import(self):
+        real_import = __import__
+
+        def import_with_missing_dependency(name, *args, **kwargs):
+            if name == "matplotlib":
+                raise ModuleNotFoundError("No module named 'numpy'", name="numpy")
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=import_with_missing_dependency):
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertNotEqual(main(self.cli_args()), 0)
+        self.assertEqual(stderr.getvalue(), "visualize: No module named 'numpy'\n")
