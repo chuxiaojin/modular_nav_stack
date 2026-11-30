@@ -2,6 +2,7 @@
 #include "hybrid_astar/math_utils.hpp"
 #include "test_support.hpp"
 
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -194,6 +195,33 @@ void testSweepAtAnInteriorGridLineFarFromMapOrigin()
     CHECK(checker.isPrimitiveCollision(samplePrimitive(start, Direction::Forward, 0, 0.02, small, 1)));
 }
 
+void testSweepPreservesRoundedProductResidualAtAnInteriorGridCorner()
+{
+    // The double product rounds 3 * resolution upward by 256. The occupied
+    // cell therefore starts at world coordinates (-256, -256).
+    constexpr double resolution = 0x1.0000000000001p60;
+    constexpr double origin = -(3 * resolution);
+    std::vector<CellState> cells(7 * 7, CellState::Free);
+    cells[3 * 7 + 3] = CellState::Occupied;
+    const GridMap map(7, 7, resolution, origin, origin, cells);
+    CHECK(map.worldToGrid(-256, -256) == GridIndex{3, 3});
+
+    const VehicleModel small{0.02, 0.02, 0, 0, 0.3};
+    const CollisionChecker checker(map, small, true, 0);
+    const Pose2D start{-256.65, -255.35, -kPi / 4};
+    const auto clear = samplePrimitive(start, Direction::Forward, 0, std::hypot(0.60, 0.60), small, 1);
+    CHECK(!checker.isPrimitiveCollision(clear));
+
+    const auto crossing = samplePrimitive(start, Direction::Forward, 0, std::hypot(1.95, 1.95), small, 1);
+    CHECK(crossing.samples.size() == 5);
+    for (const auto& pose : crossing.samples) {
+        CHECK(!checker.isPoseCollision(pose));
+    }
+    // Between the second and third samples, the rear-left corner
+    // enters the occupied cell by about 7 mm on both axes.
+    CHECK(checker.isPrimitiveCollision(crossing));
+}
+
 void testCurvedSweepBetweenClearPoses()
 {
     const VehicleModel turning{1, 0.2, 0, 0, kPi / 4};
@@ -262,6 +290,7 @@ int main()
         testPrimitiveChecksInteriorAndBothEndpoints();
         testCurvedSweepBetweenClearPoses();
         testSweepAtAnInteriorGridLineFarFromMapOrigin();
+        testSweepPreservesRoundedProductResidualAtAnInteriorGridCorner();
         testRejectsInvalidGeometryAndNonfinitePoses();
     });
 }

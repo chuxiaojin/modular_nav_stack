@@ -53,11 +53,13 @@ struct GridAxis {
     long double origin_from_start;
     long double origin_residual;
     long double end_from_start;
+    double origin;
     double resolution;
     std::size_t size;
 
-    GridAxis(long double origin, long double end, long double start, double step, std::size_t count)
-        : origin_from_start(origin - start), end_from_start(end - start), resolution(step), size(count)
+    GridAxis(double origin, long double end, long double start, double step, std::size_t count)
+        : origin_from_start(origin - start), end_from_start(end - start),
+          origin(origin), resolution(step), size(count)
     {
         // Error-free sum of origin and -start (FastTwoSum, larger magnitude first).
         // Cancellation with an interior cell offset can expose these low bits.
@@ -65,28 +67,43 @@ struct GridAxis {
             ? -start - (origin_from_start - origin) : origin - (origin_from_start + start);
     }
 
-    long double edge(std::size_t index, long double axle_offset) const
+    Interval edge(std::size_t index, long double axle_offset) const
     {
         // The last cell reaches the published bound when it is representable.
         if (index == size && std::isfinite(end_from_start)) {
-            return end_from_start - axle_offset;
+            const auto edge = end_from_start - axle_offset;
+            return {edge, edge};
         }
-        // Resolve the grid edge relative to the start before subtracting the
-        // subarc displacement. Small motion must survive a large grid offset.
-        const double offset = static_cast<double>(index) * resolution;
-        const auto edge_from_start = std::isfinite(offset) ? origin_from_start + offset
+        const double cell_index = static_cast<double>(index);
+        const double rounded_offset = cell_index * resolution;
+        constexpr auto max_exact_index = 1ULL << std::numeric_limits<double>::digits;
+        const bool finite_offset = index <= max_exact_index && std::isfinite(rounded_offset);
+        const bool exact_offset = finite_offset && std::fma(cell_index, resolution, -rounded_offset) == 0;
+        // Fuse an inexact product with the translation before subtracting the
+        // subarc displacement. Cancellation can expose the product's low bits.
+        const auto edge_from_start = exact_offset ? origin_from_start + rounded_offset
             : std::fma(static_cast<long double>(index), static_cast<long double>(resolution),
                        origin_from_start);
-        return (edge_from_start + origin_residual) - axle_offset;
+        const auto translated = (edge_from_start + origin_residual) - axle_offset;
+        // Preserve closed contact at the old rounded-offset line when it
+        // agrees with the fused world line at public coordinate precision.
+        if (!exact_offset && finite_offset && index < size) {
+            const double world_line = origin + rounded_offset;
+            if (std::isfinite(world_line) && world_line == std::fma(cell_index, resolution, origin)) {
+                const auto rounded = (origin_from_start + rounded_offset + origin_residual) - axle_offset;
+                return {std::min(translated, rounded), std::max(translated, rounded)};
+            }
+        }
+        return {translated, translated};
     }
 
     std::pair<std::size_t, std::size_t> intersectingCells(Interval extent, long double axle_offset) const
     {
         const auto begin = firstMatchingCell(size, [&](std::size_t cell) {
-            return edge(cell + 1, axle_offset) >= extent.min;
+            return edge(cell + 1, axle_offset).max >= extent.min;
         });
         const auto end = firstMatchingCell(size, [&](std::size_t cell) {
-            return edge(cell, axle_offset) > extent.max;
+            return edge(cell, axle_offset).min > extent.max;
         });
         return {begin, end};
     }
@@ -160,10 +177,10 @@ struct MapQuery {
 bool MapQuery::intersects(Box box, Placement pose) const
 {
     const auto [world_x, world_y] = rotatedBounds(box, pose.heading);
-    if (!(world_x.min >= grid_x.edge(0, pose.offset.x) &&
-          world_x.max < grid_x.edge(grid_x.size, pose.offset.x) &&
-          world_y.min >= grid_y.edge(0, pose.offset.y) &&
-          world_y.max < grid_y.edge(grid_y.size, pose.offset.y))) {
+    if (!(world_x.min >= grid_x.edge(0, pose.offset.x).min &&
+          world_x.max < grid_x.edge(grid_x.size, pose.offset.x).max &&
+          world_y.min >= grid_y.edge(0, pose.offset.y).min &&
+          world_y.max < grid_y.edge(grid_y.size, pose.offset.y).max)) {
         return true;
     }
 
@@ -176,8 +193,8 @@ bool MapQuery::intersects(Box box, Placement pose) const
     std::size_t visited = 0;
     for (auto y = first_y; y < end_y; ++y) {
         // Clip to the query's AABB before projecting a potentially enormous cell.
-        const Interval cell_y{std::max(world_y.min, grid_y.edge(y, pose.offset.y)),
-                              std::min(world_y.max, grid_y.edge(y + 1, pose.offset.y))};
+        const Interval cell_y{std::max(world_y.min, grid_y.edge(y, pose.offset.y).min),
+                              std::min(world_y.max, grid_y.edge(y + 1, pose.offset.y).max)};
         for (auto x = first_x; x < end_x; ++x) {
             if (++visited % 256 == 0 && check) {
                 check();
@@ -185,8 +202,8 @@ bool MapQuery::intersects(Box box, Placement pose) const
             const auto state = cells[y * grid_x.size + x];
             if (state == CellState::Occupied ||
                 (unknown_is_obstacle && state == CellState::Unknown)) {
-                const Interval cell_x{std::max(world_x.min, grid_x.edge(x, pose.offset.x)),
-                                      std::min(world_x.max, grid_x.edge(x + 1, pose.offset.x))};
+                const Interval cell_x{std::max(world_x.min, grid_x.edge(x, pose.offset.x).min),
+                                      std::min(world_x.max, grid_x.edge(x + 1, pose.offset.x).max)};
                 if (box.x.overlaps(projectCell(cell_x, cell_y, pose.heading)) &&
                     box.y.overlaps(projectCell(cell_x, cell_y, lateral_axis))) {
                     return true;
