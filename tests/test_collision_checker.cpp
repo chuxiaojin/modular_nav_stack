@@ -125,6 +125,24 @@ void testContactAtRepresentableDecimalGridLines()
     CHECK(checker.isPoseCollision({1.75, 1.5, 0.0}));
 }
 
+void testNoseContactsShiftedDecimalLineAt1024()
+{
+    std::vector<CellState> cells(5405 * 8, CellState::Free);
+    cells[5 * 5405 + 5403] = CellState::Occupied;
+    const GridMap map(5405, 8, 0.19, -2.57, 0, cells);
+    CHECK(map.worldToGrid(1024, 1) == GridIndex{5403, 5});
+    const VehicleModel small{0.25, 0.0625, 0, 0, 0.5};
+    const CollisionChecker checker(map, small, true, 0);
+    const Pose2D start{1023.625, 1, 0};
+    const auto short_move = samplePrimitive(start, Direction::Forward, 0, 0.0625, small, 1);
+    CHECK(!checker.isPoseCollision(short_move.samples.back()));
+    CHECK(!checker.isPrimitiveCollision(short_move));
+    const auto contact = samplePrimitive(start, Direction::Forward, 0, 0.125, small, 1);
+    CHECK(contact.samples.back().x == 1023.75);
+    CHECK(checker.isPoseCollision(contact.samples.back()));
+    CHECK(checker.isPrimitiveCollision(contact));
+}
+
 void testTranslatedMapPreservesSmallFootprintOverhang()
 {
     constexpr double origin = 1e16;
@@ -132,6 +150,40 @@ void testTranslatedMapPreservesSmallFootprintOverhang()
     const CollisionChecker checker(map, vehicle, true, 0.0);
     CHECK(checker.isPoseCollision({origin, origin + 4.0, 0.0}));
     CHECK(!checker.isPoseCollision({origin + 4.0, origin + 4.0, 0.0}));
+}
+
+void testExactFarWorldEdgeExtendsPastPublishedLine()
+{
+    constexpr double origin = 0x1p100;
+    constexpr double resolution = 0x1.0000000000001p60; // 2^60 + 256
+    constexpr double published = origin + 3 * 0x1p60;
+    const auto axle = std::nextafter(published, std::numeric_limits<double>::infinity());
+    // The exact right edge of column 2 is published + 768. Even an extended
+    // precision world coordinate rounds all three local distances to zero.
+    std::vector<CellState> cells(5, CellState::Free);
+    cells[2] = CellState::Occupied;
+    const GridMap map(5, 1, resolution, origin, 0, cells);
+    const Pose2D pose{axle, resolution / 2, 0};
+    for (const double gap : {512., 768., 1024.}) {
+        const VehicleModel model{1, 1, 0, (axle - published) - gap, 0.5};
+        CHECK(CollisionChecker(map, model, true, 0).isPoseCollision(pose) == (gap <= 768));
+    }
+}
+
+void testProductCancellationRetainsUnitClearance()
+{
+    constexpr double step = 0x1.0000000000001p150;
+    // 8193 * step = 2^163 + 2^150 + 2^111 + 2^98. The first three
+    // terms form the magnitude of the stored origin. The wall starts at 2^98.
+    constexpr double origin = -(0x1p163 + 0x1p150 + 0x1p111);
+    std::vector<CellState> cells(8195, CellState::Free);
+    cells[8193] = CellState::Occupied;
+    const GridMap map(8195, 1, step, origin, 0, cells);
+    const Pose2D pose{std::nextafter(0x1p98, 0.), step / 2, 0};
+    for (const double gap : {0., 1.}) {
+        const VehicleModel model{0x1p45 - gap, 1, 0, 0, 0.5};
+        CHECK(CollisionChecker(map, model, true, 0).isPoseCollision(pose) == (gap == 0));
+    }
 }
 
 void testTranslatedMapRetainsOccupiedCellWidth()
@@ -283,7 +335,10 @@ int main()
         testLastOccupiedCellReachesPublishedUpperBound();
         testFootprintMustFitWhenPublishedUpperBoundOverflows();
         testContactAtRepresentableDecimalGridLines();
+        testNoseContactsShiftedDecimalLineAt1024();
         testTranslatedMapPreservesSmallFootprintOverhang();
+        testExactFarWorldEdgeExtendsPastPublishedLine();
+        testProductCancellationRetainsUnitClearance();
         testTranslatedMapRetainsOccupiedCellWidth();
         testUnknownPolicyControlsOverlapAndContact();
         testSafetyMarginInflatesTheBody();

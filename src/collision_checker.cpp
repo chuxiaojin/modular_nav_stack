@@ -1,4 +1,5 @@
 #include "hybrid_astar/collision_checker.hpp"
+#include "grid_coordinates.hpp"
 #include "primitive_checks.hpp"
 
 #include <algorithm>
@@ -15,15 +16,7 @@ struct Vector2 {
     long double y;
 };
 
-struct Interval {
-    long double min;
-    long double max;
-
-    bool overlaps(const Interval& other) const
-    {
-        return min <= other.max && other.min <= max;
-    }
-};
+using detail::Interval;
 
 Interval projectCell(Interval x, Interval y, Vector2 axis)
 {
@@ -33,81 +26,6 @@ Interval projectCell(Interval x, Interval y, Vector2 axis)
     const auto y2 = y.max * axis.y;
     return {std::min(x1, x2) + std::min(y1, y2), std::max(x1, x2) + std::max(y1, y2)};
 }
-
-template <typename Predicate>
-std::size_t firstMatchingCell(std::size_t size, Predicate matches)
-{
-    std::size_t first = 0;
-    while (first < size) {
-        const auto middle = first + (size - first) / 2;
-        if (matches(middle)) {
-            size = middle;
-        } else {
-            first = middle + 1;
-        }
-    }
-    return first;
-}
-
-struct GridAxis {
-    long double origin_from_start;
-    long double origin_residual;
-    long double end_from_start;
-    double origin;
-    double resolution;
-    std::size_t size;
-
-    GridAxis(double origin, long double end, long double start, double step, std::size_t count)
-        : origin_from_start(origin - start), end_from_start(end - start),
-          origin(origin), resolution(step), size(count)
-    {
-        // Error-free sum of origin and -start (FastTwoSum, larger magnitude first).
-        // Cancellation with an interior cell offset can expose these low bits.
-        origin_residual = std::abs(origin) >= std::abs(start)
-            ? -start - (origin_from_start - origin) : origin - (origin_from_start + start);
-    }
-
-    Interval edge(std::size_t index, long double axle_offset) const
-    {
-        // The last cell reaches the published bound when it is representable.
-        if (index == size && std::isfinite(end_from_start)) {
-            const auto edge = end_from_start - axle_offset;
-            return {edge, edge};
-        }
-        const double cell_index = static_cast<double>(index);
-        const double rounded_offset = cell_index * resolution;
-        constexpr auto max_exact_index = 1ULL << std::numeric_limits<double>::digits;
-        const bool finite_offset = index <= max_exact_index && std::isfinite(rounded_offset);
-        const bool exact_offset = finite_offset && std::fma(cell_index, resolution, -rounded_offset) == 0;
-        // Fuse an inexact product with the translation before subtracting the
-        // subarc displacement. Cancellation can expose the product's low bits.
-        const auto edge_from_start = exact_offset ? origin_from_start + rounded_offset
-            : std::fma(static_cast<long double>(index), static_cast<long double>(resolution),
-                       origin_from_start);
-        const auto translated = (edge_from_start + origin_residual) - axle_offset;
-        // Preserve closed contact at the old rounded-offset line when it
-        // agrees with the fused world line at public coordinate precision.
-        if (!exact_offset && finite_offset && index < size) {
-            const double world_line = origin + rounded_offset;
-            if (std::isfinite(world_line) && world_line == std::fma(cell_index, resolution, origin)) {
-                const auto rounded = (origin_from_start + rounded_offset + origin_residual) - axle_offset;
-                return {std::min(translated, rounded), std::max(translated, rounded)};
-            }
-        }
-        return {translated, translated};
-    }
-
-    std::pair<std::size_t, std::size_t> intersectingCells(Interval extent, long double axle_offset) const
-    {
-        const auto begin = firstMatchingCell(size, [&](std::size_t cell) {
-            return edge(cell + 1, axle_offset).max >= extent.min;
-        });
-        const auto end = firstMatchingCell(size, [&](std::size_t cell) {
-            return edge(cell, axle_offset).min > extent.max;
-        });
-        return {begin, end};
-    }
-};
 
 struct Box {
     Interval x, y;
@@ -162,13 +80,13 @@ Placement arcTransform(long double distance, long double curvature)
 
 struct MapQuery {
     const GridMap& map;
-    GridAxis grid_x, grid_y;
+    detail::AnchoredGridAxis grid_x, grid_y;
     bool unknown_is_obstacle;
     const detail::Checkpoint& check;
 
     MapQuery(const GridMap& map, const Pose2D& origin, bool unknown, const detail::Checkpoint& check)
-        : map(map), grid_x(map.originX(), map.worldMaxX(), origin.x, map.resolution(), map.width()),
-          grid_y(map.originY(), map.worldMaxY(), origin.y, map.resolution(), map.height()),
+        : map(map), grid_x({map.originX(), map.resolution(), map.width()}, origin.x),
+          grid_y({map.originY(), map.resolution(), map.height()}, origin.y),
           unknown_is_obstacle(unknown), check(check) {}
 
     bool intersects(Box box, Placement pose) const;
@@ -176,34 +94,36 @@ struct MapQuery {
 
 bool MapQuery::intersects(Box box, Placement pose) const
 {
-    const auto [world_x, world_y] = rotatedBounds(box, pose.heading);
-    if (!(world_x.min >= grid_x.edge(0, pose.offset.x).min &&
-          world_x.max < grid_x.edge(grid_x.size, pose.offset.x).max &&
-          world_y.min >= grid_y.edge(0, pose.offset.y).min &&
-          world_y.max < grid_y.edge(grid_y.size, pose.offset.y).max)) {
+    const auto rotated = rotatedBounds(box, pose.heading);
+    const auto world_x = detail::translate(rotated.x, pose.offset.x);
+    const auto world_y = detail::translate(rotated.y, pose.offset.y);
+    if (!(world_x.min >= grid_x.edge(0).max && world_x.max < grid_x.edge(grid_x.size()).min &&
+          world_y.min >= grid_y.edge(0).max && world_y.max < grid_y.edge(grid_y.size()).min)) {
         return true;
     }
 
     // The candidate ranges enforce overlap along both world axes. A cell
     // intersects the body if it also overlaps along the two vehicle axes.
-    const auto [first_x, end_x] = grid_x.intersectingCells(world_x, pose.offset.x);
-    const auto [first_y, end_y] = grid_y.intersectingCells(world_y, pose.offset.y);
+    const auto [first_x, end_x] = grid_x.intersectingCells(world_x);
+    const auto [first_y, end_y] = grid_y.intersectingCells(world_y);
     const Vector2 lateral_axis{-pose.heading.y, pose.heading.x};
     const auto& cells = map.cells();
     std::size_t visited = 0;
     for (auto y = first_y; y < end_y; ++y) {
         // Clip to the query's AABB before projecting a potentially enormous cell.
-        const Interval cell_y{std::max(world_y.min, grid_y.edge(y, pose.offset.y).min),
-                              std::min(world_y.max, grid_y.edge(y + 1, pose.offset.y).max)};
+        const auto cell_y = detail::translate({std::max(world_y.min, grid_y.edge(y).min),
+                                               std::min(world_y.max, grid_y.edge(y + 1).max)},
+                                              -pose.offset.y);
         for (auto x = first_x; x < end_x; ++x) {
             if (++visited % 256 == 0 && check) {
                 check();
             }
-            const auto state = cells[y * grid_x.size + x];
+            const auto state = cells[y * grid_x.size() + x];
             if (state == CellState::Occupied ||
                 (unknown_is_obstacle && state == CellState::Unknown)) {
-                const Interval cell_x{std::max(world_x.min, grid_x.edge(x, pose.offset.x).min),
-                                      std::min(world_x.max, grid_x.edge(x + 1, pose.offset.x).max)};
+                const auto cell_x = detail::translate({std::max(world_x.min, grid_x.edge(x).min),
+                                                       std::min(world_x.max, grid_x.edge(x + 1).max)},
+                                                      -pose.offset.x);
                 if (box.x.overlaps(projectCell(cell_x, cell_y, pose.heading)) &&
                     box.y.overlaps(projectCell(cell_x, cell_y, lateral_axis))) {
                     return true;

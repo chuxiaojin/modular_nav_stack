@@ -99,6 +99,41 @@ void testNonfiniteWorldCoordinatesAreOutside()
     CHECK(!map.worldToGrid(-0.5, -infinity).has_value());
 }
 
+void testNeighborsOfPublishedInteriorLinesOnBothAxes()
+{
+    constexpr auto infinity = std::numeric_limits<double>::infinity();
+    for (const bool vertical : {false, true}) {
+        const int width = vertical ? 1 : 5405;
+        const int height = vertical ? 5405 : 1;
+        const GridMap map(width, height, 0.19, -2.57, -2.57,
+                          std::vector<CellState>(width * height, CellState::Free));
+        const auto index = [&](double point) {
+            return vertical ? map.worldToGrid(-2.5, point) : map.worldToGrid(point, -2.5);
+        };
+        CHECK(index(std::nextafter(1024., -infinity)) ==
+              (vertical ? GridIndex{0, 5402} : GridIndex{5402, 0}));
+        CHECK(index(1024) == (vertical ? GridIndex{0, 5403} : GridIndex{5403, 0}));
+        CHECK(index(std::nextafter(1024., infinity)) == index(1024));
+    }
+
+    // The interior lines are exactly zero despite their distant origins.
+    constexpr double step = 0x1p60;
+    const GridMap large(8, 8, step, -4 * step, -4 * step,
+                        std::vector<CellState>(64, CellState::Free));
+    CHECK(large.worldToGrid(-0.23, 0) == GridIndex{3, 4});
+    CHECK(large.worldToGrid(std::nextafter(0., infinity), std::nextafter(0., -infinity)) ==
+          GridIndex{4, 3});
+}
+
+void testFinitePositionsBelowOverflowingPublishedUpperEdge()
+{
+    constexpr auto max = std::numeric_limits<double>::max();
+    const GridMap map(2, 2, 1e308, 0, 0, std::vector<CellState>(4, CellState::Free));
+    CHECK(std::isinf(map.worldMaxX()) && std::isinf(map.worldMaxY()));
+    CHECK(map.worldToGrid(max, max) == GridIndex{1, 1});
+    CHECK(map.worldToGrid(std::nextafter(1e308, 0.), 1e308) == GridIndex{0, 1});
+}
+
 void testGridCoordinatesMapToCellCenters()
 {
     const GridMap map(4, 3, 0.5, -1.0, -2.0, mapCells);
@@ -217,6 +252,8 @@ int main()
         testRvalueOperationsPreserveQueryableMaps();
         testUpperWorldBoundsAreHalfOpen();
         testNonfiniteWorldCoordinatesAreOutside();
+        testNeighborsOfPublishedInteriorLinesOnBothAxes();
+        testFinitePositionsBelowOverflowingPublishedUpperEdge();
         testGridCoordinatesMapToCellCenters();
         testLargeResolutionPreservesRepresentableWorldCoordinates();
         testGridBoundsExcludeNegativeAndPastEndIndices();

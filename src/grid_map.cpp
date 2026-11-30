@@ -1,24 +1,12 @@
 #include "hybrid_astar/grid_map.hpp"
+#include "grid_coordinates.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <utility>
 
 namespace hybrid_astar {
-namespace {
-
-double containingIndex(double world, double origin, double resolution, std::size_t size)
-{
-    const double offset = world - origin;
-    const double scaled_offset = std::isfinite(offset) ? offset / resolution
-                                                       : world / resolution - origin / resolution;
-    // A point within the world bounds can round to the upper grid boundary.
-    return std::min(std::floor(scaled_offset), static_cast<double>(size - 1));
-}
-
-}  // namespace
 
 GridMap::GridMap(std::size_t width, std::size_t height, double resolution,
                  double origin_x, double origin_y, std::vector<CellState> cells)
@@ -50,12 +38,12 @@ GridMap::GridMap(std::size_t width, std::size_t height, double resolution,
 
 double GridMap::worldMaxX() const noexcept
 {
-    return std::fma(static_cast<double>(width_), resolution_, origin_x_);
+    return detail::GridAxis{origin_x_, resolution_, width_}.published(width_);
 }
 
 double GridMap::worldMaxY() const noexcept
 {
-    return std::fma(static_cast<double>(height_), resolution_, origin_y_);
+    return detail::GridAxis{origin_y_, resolution_, height_}.published(height_);
 }
 
 bool GridMap::isInside(int x, int y) const noexcept
@@ -66,18 +54,12 @@ bool GridMap::isInside(int x, int y) const noexcept
 
 std::optional<GridIndex> GridMap::worldToGrid(double x, double y) const noexcept
 {
-    if (!std::isfinite(x) || !std::isfinite(y) || x < origin_x_ || x >= worldMaxX() ||
-        y < origin_y_ || y >= worldMaxY()) {
+    const auto grid_x = detail::GridAxis{origin_x_, resolution_, width_}.containingCell(x);
+    const auto grid_y = detail::GridAxis{origin_y_, resolution_, height_}.containingCell(y);
+    if (!grid_x || !grid_y) {
         return std::nullopt;
     }
-
-    const double grid_x = containingIndex(x, origin_x_, resolution_, width_);
-    const double grid_y = containingIndex(y, origin_y_, resolution_, height_);
-    constexpr int max_index = std::numeric_limits<int>::max();
-    if (grid_x > max_index || grid_y > max_index) {
-        return std::nullopt;
-    }
-    return GridIndex{static_cast<int>(grid_x), static_cast<int>(grid_y)};
+    return GridIndex{*grid_x, *grid_y};
 }
 
 std::optional<Point2D> GridMap::gridToWorld(int x, int y) const noexcept
@@ -85,8 +67,8 @@ std::optional<Point2D> GridMap::gridToWorld(int x, int y) const noexcept
     if (!isInside(x, y)) {
         return std::nullopt;
     }
-    return Point2D{std::fma(static_cast<double>(x) + 0.5, resolution_, origin_x_),
-                   std::fma(static_cast<double>(y) + 0.5, resolution_, origin_y_)};
+    return Point2D{detail::GridAxis{origin_x_, resolution_, width_}.published(x + 0.5),
+                   detail::GridAxis{origin_y_, resolution_, height_}.published(y + 0.5)};
 }
 
 CellState GridMap::cell(int x, int y) const
