@@ -84,6 +84,40 @@ void testShiftedDecimalGridUsesPublishedUpperBounds()
     CHECK(top_checker.isPoseCollision({0.5, -0.0625 + top_shifted.worldMaxY(), 0.0}));
 }
 
+void testUpperEdgesDistinguishClearanceFromContactAtLargeScale()
+{
+    constexpr double r = 0x1p100;
+    const VehicleModel long_body{r, 1, 0, 0, 0.3};
+    const GridMap horizontal(2, 2, r, -r, -r, std::vector<CellState>(4, CellState::Free));
+    const CollisionChecker x_checker(horizontal, long_body, true, 0);
+    // The front is 3*2^35 inside the edge at r, exactly on it, or 2^35 past it.
+    CHECK(!x_checker.isPoseCollision({-0x1.8p36, 0, 0}));
+    CHECK(x_checker.isPoseCollision({0, 0, 0}));
+    CHECK(x_checker.isPoseCollision({0x1p35, 0, 0}));
+
+    const VehicleModel wide_body{1, 2 * r, 0, 0, 0.3};
+    const GridMap vertical(2, 3, r, -r, -2 * r, std::vector<CellState>(6, CellState::Free));
+    const CollisionChecker y_checker(vertical, wide_body, true, 0);
+    // The left side reaches the same distances along y. The lower edge is -2r.
+    CHECK(!y_checker.isPoseCollision({0, -0x1.8p36, 0}));
+    CHECK(y_checker.isPoseCollision({0, 0, 0}));
+    CHECK(y_checker.isPoseCollision({0, 0x1p35, 0}));
+}
+
+void testClearanceAtOverflowedExactUpperEdge()
+{
+    constexpr double r = 0x1p1023;
+    const VehicleModel long_body{r, 1, 0, 0, 0.3};
+    const VehicleModel wide_body{1, r, 0, 0, 0.3};
+    for (const double shift : {0x1p958, 0., -0x1p958}) {
+        const GridMap map(2, 2, r, shift, shift, std::vector<CellState>(4, CellState::Free));
+        CHECK(std::isinf(map.worldMaxX()) && std::isinf(map.worldMaxY()));
+        // The front and side reach 2r. The exact map limits are 2r + shift.
+        CHECK(CollisionChecker(map, long_body, true, 0).isPoseCollision({r, r, 0}) == (shift <= 0));
+        CHECK(CollisionChecker(map, wide_body, true, 0).isPoseCollision({r, 1.5 * r, 0}) == (shift <= 0));
+    }
+}
+
 void testLastOccupiedCellReachesPublishedUpperBound()
 {
     const std::vector<CellState> free_cells(10 * 10, CellState::Free);
@@ -332,6 +366,8 @@ int main()
         testTouchingObstacleEdgesAndCornersOnShiftedGrid();
         testEntireFootprintMustFitInsideHalfOpenMap();
         testShiftedDecimalGridUsesPublishedUpperBounds();
+        testUpperEdgesDistinguishClearanceFromContactAtLargeScale();
+        testClearanceAtOverflowedExactUpperEdge();
         testLastOccupiedCellReachesPublishedUpperBound();
         testFootprintMustFitWhenPublishedUpperBoundOverflows();
         testContactAtRepresentableDecimalGridLines();

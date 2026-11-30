@@ -97,8 +97,11 @@ bool MapQuery::intersects(Box box, Placement pose) const
     const auto rotated = rotatedBounds(box, pose.heading);
     const auto world_x = detail::translate(rotated.x, pose.offset.x);
     const auto world_y = detail::translate(rotated.y, pose.offset.y);
-    if (!(world_x.min >= grid_x.edge(0).max && world_x.max < grid_x.edge(grid_x.size()).min &&
-          world_y.min >= grid_y.edge(0).max && world_y.max < grid_y.edge(grid_y.size()).min)) {
+    // Each outer edge encloses one exact translated limit. A representable
+    // maximum is strictly inside iff it is below the limit rounded upward,
+    // including equality to the lower of two adjacent rounding endpoints.
+    if (!(world_x.min >= grid_x.edge(0).max && world_x.max < grid_x.edge(grid_x.size()).max &&
+          world_y.min >= grid_y.edge(0).max && world_y.max < grid_y.edge(grid_y.size()).max)) {
         return true;
     }
 
