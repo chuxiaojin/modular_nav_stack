@@ -183,7 +183,7 @@ PlanResult detail::planWithClock(const PlannerConfig& config, const VehicleModel
                     const auto primitive = sampleWithCheck(current.pose, direction, steering,
                                                            config.primitive_length, vehicle,
                                                            motion_limit, config.safety_margin, checkSampling);
-                    if (primitiveCollision(*collision, primitive, checkSampling)) {
+                    if (PrimitiveChecks::collision(*collision, primitive, checkSampling)) {
                         continue;
                     }
                     const auto cost = transitionCostForSearch(primitive.arc_length, direction, steering,

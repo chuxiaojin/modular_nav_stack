@@ -14,7 +14,9 @@ MotionPrimitive sampleWithCheck(const Pose2D& start, Direction direction, double
                                 double arc_length, const VehicleModel& vehicle, double motion_limit,
                                 double margin, const Checkpoint& check);
 
-bool primitiveCollision(const CollisionChecker& checker, const MotionPrimitive& primitive,
-                        const Checkpoint& check);
+struct PrimitiveChecks {
+    static bool collision(const CollisionChecker& checker, const MotionPrimitive& primitive,
+                          const Checkpoint& check);
+};
 }  // namespace detail
 }  // namespace hybrid_astar

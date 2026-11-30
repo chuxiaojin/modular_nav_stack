@@ -6,6 +6,7 @@
 #include <array>
 
 namespace hybrid_astar {
+namespace detail { struct PrimitiveChecks; }
 
 class CollisionChecker {
 public:
@@ -15,11 +16,14 @@ public:
     CollisionChecker(const GridMap&&, const VehicleModel&, bool, double) = delete;
 
     bool isPoseCollision(const Pose2D& pose) const;
+    // Samples partition the constant-steering command into equal arc lengths.
     bool isPrimitiveCollision(const MotionPrimitive& primitive) const;
 
 private:
+    friend struct detail::PrimitiveChecks;
     const GridMap& map_;
     std::array<Point2D, 4> local_corners_;
+    double wheelbase_;
     bool unknown_is_obstacle_;
 };
 

@@ -179,6 +179,45 @@ void testPrimitiveChecksInteriorAndBothEndpoints()
     CHECK(!checker.isPrimitiveCollision({Direction::Forward, 0, 1, {end, {8.5, 4.5, 0.0}}}));
 }
 
+void testSweepAtAnInteriorGridLineFarFromMapOrigin()
+{
+    // The wall starts at world x=0. Its offset from the published origin is
+    // large enough to swallow a centimetre-scale motion, even in long double.
+    constexpr double resolution = 0x1p60;
+    std::vector<CellState> cells(8, CellState::Free);
+    cells[4] = CellState::Occupied;
+    const GridMap map(8, 1, resolution, -4 * resolution, 0, cells);
+    const VehicleModel small{0.21875, 0.01, 0, 0, 0.4};
+    const CollisionChecker checker(map, small, true, 0);
+    const Pose2D start{-0.23, resolution / 2, 0};
+    CHECK(!checker.isPrimitiveCollision(samplePrimitive(start, Direction::Forward, 0, 0.005, small, 1)));
+    CHECK(checker.isPrimitiveCollision(samplePrimitive(start, Direction::Forward, 0, 0.02, small, 1)));
+}
+
+void testCurvedSweepBetweenClearPoses()
+{
+    const VehicleModel turning{1, 0.2, 0, 0, kPi / 4};
+    std::vector<CellState> cells(100, CellState::Free);
+    cells[5 * 10 + 5] = CellState::Unknown;
+    const GridMap map(10, 10, 1, 0, 0, cells);
+    const GridMap bounded(5, 10, 1, 0, 0, std::vector<CellState>(50, CellState::Free));
+    for (const auto direction : {Direction::Forward, Direction::Reverse}) {
+        // From the turn centre (3.49, 5), the outer front corner sweeps a
+        // circle of radius hypot(1, 1.1). A 5 cm margin takes it past x=5.
+        const auto primitive = samplePrimitive({3.49, 4, 0}, direction, kPi / 4,
+                                                2 * kPi, turning, 100);
+        const CollisionChecker padded(map, turning, true, 0.05);
+        for (const auto& pose : primitive.samples) {
+            CHECK(!padded.isPoseCollision(pose));
+        }
+        CHECK(padded.isPrimitiveCollision(primitive));
+        CHECK(!CollisionChecker(map, turning, false, 0.05).isPrimitiveCollision(primitive));
+        CHECK(!CollisionChecker(map, turning, true, 0).isPrimitiveCollision(primitive));
+        CHECK(CollisionChecker(bounded, turning, true, 0.05).isPrimitiveCollision(primitive));
+        CHECK(!CollisionChecker(bounded, turning, true, 0).isPrimitiveCollision(primitive));
+    }
+}
+
 bool rejectsGeometry(const GridMap& map, const VehicleModel& model, double margin)
 {
     try {
@@ -221,6 +260,8 @@ int main()
         testUnknownPolicyControlsOverlapAndContact();
         testSafetyMarginInflatesTheBody();
         testPrimitiveChecksInteriorAndBothEndpoints();
+        testCurvedSweepBetweenClearPoses();
+        testSweepAtAnInteriorGridLineFarFromMapOrigin();
         testRejectsInvalidGeometryAndNonfinitePoses();
     });
 }

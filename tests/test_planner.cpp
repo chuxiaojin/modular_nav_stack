@@ -618,6 +618,33 @@ void testRejectsUnsupportedHeuristic()
     CHECK(result.message == planner.plan(map, {2, 2, 0}, {8, 2, 0}).message);
 }
 
+void testDiagonalWallBetweenPrimitiveSamples()
+{
+    const VehicleModel tiny{0.02, 0.02, 0, 0, 0.3};
+    PlannerConfig config;
+    config.steering_fractions = {0};
+    config.primitive_length = std::hypot(1.95, 1.95);
+    config.max_body_point_motion = 1;
+    config.position_tolerance = 1e-6;
+    const HybridAStarPlanner planner(config, tiny);
+    const Pose2D start{4.35, 5.65, -kPi / 4}, goal{6.30, 3.70, -kPi / 4};
+    std::vector<CellState> cells(100, CellState::Free);
+    for (int i = 0; i < 10; ++i) {
+        cells[10 * i + i] = CellState::Occupied;
+    }
+    const GridMap wall(10, 10, 1, 0, 0, cells);
+    const auto blocked = planner.plan(wall, start, goal);
+    CHECK(blocked.status == PlanStatus::NO_PATH_FOUND);
+    CHECK(blocked.path.empty());
+
+    // The only wall cells touched by this motion meet at (5, 5).
+    cells[44] = cells[55] = CellState::Free;
+    const GridMap opening(10, 10, 1, 0, 0, cells);
+    const auto result = planner.plan(opening, start, goal);
+    CHECK(result.success());
+    scenario_test::sweep::checkPath(result, opening, tiny, config);
+}
+
 }  // namespace
 
 int main()
@@ -633,6 +660,7 @@ int main()
                            testEqualCostChoicesFollowConfiguredSteeringOrder, testEqualCostDirectionsPreferForward,
                            testRootActionHasNoGearOrSteeringChangeCost,
                            testRejectsPrimitiveThatCrossesOccupiedCell, testThinWallAndCoarseSamplingBound,
+                           testDiagonalWallBetweenPrimitiveSamples,
                            testRejectsUnsupportedHeuristic,
                            testObstacleGuidanceReducesExpansionsOnWallMap,
                            testInvalidPosesPrecedeCollisionAndTimeout, testInvalidVehicleFailsBeforeEndpointChecks,

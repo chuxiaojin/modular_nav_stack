@@ -2,7 +2,7 @@
 
 ## 验证基线
 
-本报告验证了以 `f4b1cb6f241362d452596de9557d0ccc6fe63fd7` 为基线的整分支评审修复，使用与本报告同一提交中的规划库、Demo、绘图代码及测试。
+本次验证以 `363c72c437e41a166ca8e4f5e7b7b407707c3c82` 为基线，复核相邻原语采样点之间的连续车身碰撞。表中的 Debug、Release、综合场景和 Demo 数据来自本次修复。CMake 3.16.8 兼容构建和 PNG 尺寸记录来自上一轮验证。
 
 | 环境 | 实测版本 |
 | --- | --- |
@@ -14,32 +14,32 @@
 
 ## 构建、公开 API 与 Demo
 
-以下命令从仓库根目录执行。Release 配置使用全新的 `build/final-fix-takeover-release`。
+以下命令从仓库根目录执行。Release 配置使用全新的 `build/second-sweep-final-release`。
 
 ```sh
 cmake --preset ubuntu-debug
-cmake --build --preset ubuntu-debug -j4
+cmake --build --preset ubuntu-debug -j6
 ctest --preset ubuntu-debug
 ctest --preset ubuntu-debug
-cmake -S . -B build/final-fix-takeover-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-cmake --build build/final-fix-takeover-release -j4
-ctest --test-dir build/final-fix-takeover-release --output-on-failure
+cmake -S . -B build/second-sweep-final-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/second-sweep-final-release -j6
+ctest --test-dir build/second-sweep-final-release --output-on-failure
 ```
 
 | 验证 | 退出码 | 实测结果 |
 | --- | --- | --- |
 | Debug 配置、构建 | 0、0 | 生成 `libhybrid_astar.a`、Demo 和测试可执行文件 |
-| Debug CTest 第一次 | 0 | 12/12 通过，20.23 s |
-| Debug CTest 第二次 | 0 | 12/12 通过，21.52 s |
-| 全新 Release 配置、构建和 CTest | 0、0、0 | 12/12 通过，9.26 s |
-| 干净源码副本上的 CMake 3.16.8 兼容命令 | 0、0、0 | 12/12 通过，22.66 s |
+| Debug CTest 第一次 | 0 | 12/12 通过，20.74 s |
+| Debug CTest 第二次 | 0 | 12/12 通过，20.31 s |
+| 全新 Release 配置、构建和 CTest | 0、0、0 | 12/12 通过，9.30 s |
+| 上一轮干净源码副本上的 CMake 3.16.8 兼容命令 | 0、0、0 | 12/12 通过，22.66 s |
 
 `readme_example` 从 README 的 C++ 代码块生成源文件，只使用库的公开头文件目录并链接 `libhybrid_astar.a`。它在两次 Debug 和全新 Release 的 CTest 中均通过。以下独立的编译和运行命令也各自退出 0。[源码提取与链接规则](../CMakeLists.txt#L41) · [README 示例](../README.md#c-api)
 
 ```sh
-c++ -std=c++17 -Iinclude build/ubuntu-debug/readme_example.cpp \
-    build/ubuntu-debug/libhybrid_astar.a -o build/readme_public_consumer
-./build/readme_public_consumer
+c++ -std=c++17 -Iinclude build/second-sweep-final-release/readme_example.cpp \
+    build/second-sweep-final-release/libhybrid_astar.a -o build/second-sweep-readme
+./build/second-sweep-readme
 ```
 
 ```sh
@@ -57,9 +57,9 @@ test -s build/demo-output/plan.png
 test -s build/demo-output/footprints.png
 ```
 
-两次 Demo 各退出 0，均在新建的带空格目录中生成非空的 `map.csv`、`path.csv` 和 `summary.txt`。障碍模式输出 `SUCCESS heuristic=obstacle path_points=253 expanded_nodes=4958`。欧氏模式输出 `SUCCESS heuristic=euclidean path_points=267 expanded_nodes=8077`。在 Matplotlib 环境中运行全部 21 项 Python 测试，实际绘图测试检查非零安全余量下的矩形尺寸、请求目标和实际终点坐标。标准图与叠加车身后的图均为 1500 × 1050 的 RGBA PNG，实测分别为 66,038 和 96,132 字节。[导出合约测试](../tests/test_demo_output.cmake) · [绘图测试](../tools/test_visualize.py)
+两次 Demo 各退出 0，均生成非空的 `map.csv`、`path.csv` 和 `summary.txt`。障碍模式输出 `SUCCESS heuristic=obstacle path_points=253 expanded_nodes=4958`。欧氏模式输出 `SUCCESS heuristic=euclidean path_points=267 expanded_nodes=8077`。在 Matplotlib 环境中运行全部 21 项 Python 测试，实际绘图测试检查非零安全余量下的矩形尺寸、请求目标和实际终点坐标。标准图与叠加车身后的图均为 1500 × 1050 的 RGBA PNG，实测分别为 66,038 和 96,132 字节。[导出合约测试](../tests/test_demo_output.cmake) · [绘图测试](../tools/test_visualize.py)
 
-另将本次修复后的源文件复制到空目录，用 CMake 3.16.8 运行 README 的非预设构建和测试命令，再运行障碍模式 Demo。三项输出成功生成，无界面渲染的车身轮廓图为 1500 × 1050 的 RGBA PNG，大小为 96,132 字节。[兼容构建命令](../README.md#构建和测试)
+上一轮另将当时的源文件复制到空目录，用 CMake 3.16.8 运行 README 的非预设构建和测试命令，再运行障碍模式 Demo。三项输出成功生成，无界面渲染的车身轮廓图为 1500 × 1050 的 RGBA PNG，大小为 96,132 字节。[兼容构建命令](../README.md#构建和测试)
 
 ## 综合场景
 
@@ -97,20 +97,20 @@ test -s build/demo-output/footprints.png
 
 | 场景 | 启发式 | 状态 | 耗时 (ms) | 长度 (m) | 路径点数 | 扩展数 | 倒车 (m) | 换挡 | 位置误差 (m) | 航向误差 (rad) | 独立扫掠 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| A | 障碍 | `SUCCESS` | 0.737113 | 8 | 97 | 16 | 0 | 0 | 0 | 0 | 通过 |
-| B | 障碍 | `SUCCESS` | 288.70853 | 15.5 | 253 | 4,958 | 0 | 0 | 0.266827283 | 0.113248654 | 通过 |
-| C | 障碍 | `SUCCESS` | 13.067196 | 5 | 61 | 389 | 5 | 0 | 0 | 0 | 通过 |
-| D 宽 | 障碍 | `SUCCESS` | 0.804003 | 9 | 109 | 18 | 0 | 0 | 0 | 0 | 通过 |
-| D 窄 | 障碍 | `NO_PATH_FOUND` | 3849.94555 | 0 | 0 | 66,107 | 0 | 0 | 0 | 0 | 空路径 |
-| E | 障碍 | `NO_PATH_FOUND` | 0.052251 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 空路径 |
-| A | 欧氏 | `SUCCESS` | 0.840712 | 8 | 97 | 16 | 0 | 0 | 0 | 0 | 通过 |
-| B | 欧氏 | `SUCCESS` | 460.821518 | 16 | 267 | 8,077 | 0 | 0 | 0.170702982 | 0.0925227119 | 通过 |
-| C | 欧氏 | `SUCCESS` | 14.149334 | 5 | 61 | 394 | 5 | 0 | 0 | 0 | 通过 |
-| D 宽 | 欧氏 | `SUCCESS` | 1.107869 | 9 | 109 | 18 | 0 | 0 | 0 | 0 | 通过 |
-| D 窄 | 欧氏 | `NO_PATH_FOUND` | 3688.70069 | 0 | 0 | 65,965 | 0 | 0 | 0 | 0 | 空路径 |
-| E | 欧氏 | `NO_PATH_FOUND` | 10773.2423 | 0 | 0 | 192,922 | 0 | 0 | 0 | 0 | 空路径 |
+| A | 障碍 | `SUCCESS` | 1.059202 | 8 | 97 | 16 | 0 | 0 | 0 | 0 | 通过 |
+| B | 障碍 | `SUCCESS` | 279.829177 | 15.5 | 253 | 4,958 | 0 | 0 | 0.266827283 | 0.113248654 | 通过 |
+| C | 障碍 | `SUCCESS` | 23.097251 | 5 | 61 | 389 | 5 | 0 | 0 | 0 | 通过 |
+| D 宽 | 障碍 | `SUCCESS` | 1.162072 | 9 | 109 | 18 | 0 | 0 | 0 | 0 | 通过 |
+| D 窄 | 障碍 | `NO_PATH_FOUND` | 3818.24217 | 0 | 0 | 66,106 | 0 | 0 | 0 | 0 | 空路径 |
+| E | 障碍 | `NO_PATH_FOUND` | 0.050177 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 空路径 |
+| A | 欧氏 | `SUCCESS` | 0.657224 | 8 | 97 | 16 | 0 | 0 | 0 | 0 | 通过 |
+| B | 欧氏 | `SUCCESS` | 438.406212 | 16 | 267 | 8,077 | 0 | 0 | 0.170702982 | 0.0925227119 | 通过 |
+| C | 欧氏 | `SUCCESS` | 22.1223 | 5 | 61 | 394 | 5 | 0 | 0 | 0 | 通过 |
+| D 宽 | 欧氏 | `SUCCESS` | 1.151441 | 9 | 109 | 18 | 0 | 0 | 0 | 0 | 通过 |
+| D 窄 | 欧氏 | `NO_PATH_FOUND` | 3742.60677 | 0 | 0 | 65,964 | 0 | 0 | 0 | 0 | 空路径 |
+| E | 欧氏 | `NO_PATH_FOUND` | 11265.3534 | 0 | 0 | 192,904 | 0 | 0 | 0 | 0 | 空路径 |
 
-每种模式的六个用例均得到预期状态，其中四个可达用例返回成功。两个窄通道用例和欧氏模式的 E 用尽队列。障碍模式下的 E 由连通性检查提前结束。
+每种模式的六个用例均得到预期状态，其中四个可达用例返回成功。两个窄通道用例和欧氏模式的 E 用尽队列。障碍模式下的 E 由连通性检查提前结束。与基线对照，D 窄的两种模式各少扩展 1 个节点，欧氏模式的 E 少扩展 18 个节点。八条成功路径逐点比较坐标、航向、行驶方向、转向角及累积弧长，全部一致。
 
 所有成功结果先由场景测试复核终点容差、逐段运动学、车身扫掠采样和统计。独立复核从公开的路径和地图数据积分每段圆弧，坐标与航向容差为 `1e-10`。它将弧段划成至多 0.005 m 的子段，以中点处车身矩形加上 $(1+|\kappa|\rho)\times\text{子段弧长}/2$ 的位移界及 `1e-10 m` 的数值余量包住每段扫掠，再将矩形依次沿各占用格的四条边裁剪，检查无重叠且全部在地图内。八个成功用例的首次及重复路径均通过。复核还使用一条起点、中点和终点均无碰撞的合成弧段，确认能够检出它在采样区间内经过的障碍。[独立圆弧与扫掠实现](../tests/scenario_sweep.hpp)
 
@@ -151,7 +151,7 @@ cmake --build build/scenario-audit --target test_scenarios
 - [x] 车辆运动学模型通过测试。[车辆几何、直线及圆弧测试](../tests/test_motion_model.cpp#L39)
 - [x] 前进与倒车均能正确传播状态。[双向直线与圆弧传播测试](../tests/test_motion_model.cpp#L86) · [倒车场景](#综合场景)
 - [x] 碰撞检测考虑车身尺寸。[车身角点碰撞测试](../tests/test_collision_checker.cpp#L23) · [两种通道宽度](#综合场景)
-- [x] 运动原语中间轨迹参与碰撞检查。[原语中间和端点测试](../tests/test_collision_checker.cpp#L166) · [规划器拒绝穿越单格厚度的墙](../tests/test_planner.cpp#L262)
+- [x] 运动原语中间轨迹参与碰撞检查。[单格墙](../tests/test_planner.cpp#L262) · [对角墙](../tests/test_planner.cpp#L621) · [弯道安全余量与边界](../tests/test_collision_checker.cpp#L197)
 - [x] Hybrid A* 能够完成基本路径搜索。[基本搜索测试](../tests/test_planner.cpp#L132) · [场景 A](#综合场景)
 - [x] 代价函数包含已设计的代价项。[转移代价测试](../tests/test_state_cost.cpp#L155)
 - [x] 搜索状态键能够正确处理动作历史。[方向和转向历史测试](../tests/test_state_cost.cpp#L126)
