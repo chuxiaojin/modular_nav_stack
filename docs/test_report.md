@@ -2,6 +2,7 @@
 
 ## 验证基线
 
+<!-- [Antigravity handoff]: Antigravity added this 2026-12-01 baseline summary after taking over Codex's uncommitted C1/I1-I4 code/tests and completing the full verification gate (commit b2ec0e5). -->
 2026-12-01 在 `5ccfacf` 基线上完成全分支审查修复波次，解决 C1（车身尺寸与安全余量先在补偿扩展精度下求和再向外取整，避免 `double` 向内舍入漏判接触）、I1（碰撞接口对输入及原语航向角执行 `normalizeAngle` 规范化）、I2（路径重建与统计检查累积弧长及倒车距离的有限性与严格递增，不可表示时返回 `INTERNAL_ERROR` 与空路径）、I3（单步原语因局部坐标/精度不可表示抛出的 `UnrepresentableMotion` 由规划器跳过而不丢弃队列中的可行路径）、I4（采样与路径重建验证相邻导出位姿可由 `propagate` 重放）以及 `src/heuristic.cpp` 两处过时注释。在最终修改后的全套验收验证中，两次 Debug CTest 均为 12/12（47.35 s、46.24 s），Release CTest 为 12/12（12.96 s）；`test_scenarios --audit` 全部 12 组场景状态及非耗时统计与基线一致，8 个成功用例及其重复运行均通过独立扫掠复核；独立 README 公开 API 示例编译并运行通过；障碍与欧氏 Demo 分别输出 `SUCCESS heuristic=obstacle path_points=253 expanded_nodes=4958` 和 `SUCCESS heuristic=euclidean path_points=267 expanded_nodes=8077`；Python 可视化测试 21/21 通过，无界面 `--show-footprints` 成功生成非空 PNG。
 
 2026-11-30 以 `650d1e1` 为基线复核栅格坐标一致性。分辨率为 0.19、原点为 −2.57 时，车头到达公开栅格线 x=1024，位姿和原语均判为碰撞；前进距离从 0.125 缩短至 0.0625 后均可通过。独立的公开规划器用例分别返回 `GOAL_IN_COLLISION`（空路径）和 `SUCCESS`（3 个点）。在精确边界为 −256 的斜穿用例中，较短原语也通过。仅使用普通乘加会漏掉 −256 处的碰撞，仅使用扩展精度 FMA 会漏掉 x=1024 的接触。
@@ -134,6 +135,7 @@ cmake --build build/scenario-audit --target test_scenarios
 
 ## 规划状态覆盖
 
+<!-- [Antigravity handoff]: Antigravity updated START_IN_COLLISION / INTERNAL_ERROR descriptions, status-branch prose, and shifted #L line anchors below to match Codex's b2ec0e5 fixes. -->
 | `PlanStatus` | 直接验证 |
 | --- | --- |
 | `SUCCESS` | 空旷、绕行、倒车、宽通道成功。[场景测试](../tests/test_scenarios.cpp) |

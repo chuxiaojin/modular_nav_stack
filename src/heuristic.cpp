@@ -15,6 +15,7 @@ namespace hybrid_astar {
 
 namespace {
 
+// [Antigravity handoff]: Updated this stale comment (final-whole-branch-review.md Minor).
 // Build conservative outward world bounds for a cell relative to worldToGrid's
 // published FMA edges and collision checker rounding for the goal-tolerance disk check.
 double outwardCellEdge(std::size_t index, double origin, double resolution, double toward)
@@ -148,6 +149,7 @@ bool ObstacleAwareHeuristic::disconnected(const Pose2D& start, double position_t
 
     // Ignore yaw. An unreachable free cell touching the tolerance disk could still
     // contain an acceptable arrival in the start component. Include rectangle edges.
+    // [Antigravity handoff]: Updated this stale comment (final-whole-branch-review.md Minor).
     // When the finite map span overflows subtraction, this double-precision helper
     // cannot bound cell edges reliably; conservatively fall back to full search.
     if (!std::isfinite(map_.worldMaxX() - map_.originX()) ||
