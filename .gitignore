@@ -1,4 +1,7 @@
 /build/
 /.cache/
+/.superpowers/
 /.vscode/.cmake/
 /.worktrees/
+**/__pycache__/
+*.py[cod]
