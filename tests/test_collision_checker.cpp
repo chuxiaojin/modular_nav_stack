@@ -32,6 +32,59 @@ void testFrontCornerCanCollideWhileRearAxleIsFree()
     CHECK(checker.isPoseCollision({3.0, 3.6, 0.0}));
 }
 
+void testFootprintExtentRetainsPositiveOverhang()
+{
+    std::vector<CellState> cells(16, CellState::Free);
+    cells[2] = CellState::Occupied;
+    const GridMap unit(4, 4, 1, -0.7, 0, cells);
+    const CollisionChecker small(unit, {0.8, 0.4, 0.2, 0.1, 0.5}, true, 0);
+    CHECK(!small.isPoseCollision({0.29, 0.5, 0}));
+    CHECK(small.isPoseCollision({0.3, 0.5, 0}));
+
+    constexpr double r = 0x1p53;
+    const GridMap scaled(4, 4, r, -r, 0, cells);
+    const CollisionChecker nose(scaled, {r, 1, 1, 0, 0.5}, true, 0);
+    CHECK(!nose.isPoseCollision({-8, r / 2, 0}));
+    CHECK(!nose.isPoseCollision({-1.5, r / 2, 0}));
+    CHECK(nose.isPoseCollision({-0.5, r / 2, 0}));
+    CHECK(nose.isPoseCollision({-1, r / 2, 0}));
+
+    // A one-metre margin must also survive addition to the tail and half-width.
+    std::vector<CellState> tail_cells(16, CellState::Free);
+    tail_cells[0] = CellState::Occupied;
+    const GridMap tail_map(4, 4, r, -2 * r, 0, tail_cells);
+    const CollisionChecker tail(tail_map, {1, 1, 0, r, 0.5}, true, 1);
+    CHECK(tail.isPoseCollision({0.5, r / 2, 0}));
+    CHECK(!tail.isPoseCollision({1.5, r / 2, 0}));
+    std::vector<CellState> side_cells(16, CellState::Free);
+    side_cells[3 * 4] = CellState::Occupied;
+    const GridMap side_map(4, 4, r, 0, -2 * r, side_cells);
+    const CollisionChecker side(side_map, {1, 2 * r, 0, 0, 0.5}, true, 1);
+    CHECK(side.isPoseCollision({r / 2, -0.5, 0}));
+    CHECK(!side.isPoseCollision({r / 2, -1.5, 0}));
+}
+
+void testEquivalentYawsAgreeOnOccupiedEdge()
+{
+    std::vector<CellState> cells(100, CellState::Free);
+    cells[3 * 10 + 4] = CellState::Occupied;
+    const GridMap map(10, 10, 1, 0, 0, cells);
+    const CollisionChecker checker(map, {2, 1, 0, 0, 0.5}, true, 0);
+    const double many_turns = std::ldexp(2 * kPi, 70);
+    for (const double yaw : {0., 2 * kPi, many_turns}) {
+        CHECK(checker.isPoseCollision({2.5, 2.5, yaw}));
+        CHECK(!checker.isPoseCollision({2.5, 2.4, yaw}));
+        for (const double end_yaw : {0., many_turns}) {
+            const MotionPrimitive clear{Direction::Forward, 0, 0.25,
+                                        {{2.5, 2.4, yaw}, {2.75, 2.4, end_yaw}}};
+            CHECK(!checker.isPrimitiveCollision(clear));
+            const MotionPrimitive grazing{Direction::Forward, 0, 0.25,
+                                          {{2.5, 2.5, yaw}, {2.75, 2.5, end_yaw}}};
+            CHECK(checker.isPrimitiveCollision(grazing));
+        }
+    }
+}
+
 void testRotatedRectangleCanOverlapOrMissAnObstacleInsideItsWorldBounds()
 {
     const auto map = singleCellMap();
@@ -361,7 +414,9 @@ void testRejectsInvalidGeometryAndNonfinitePoses()
 int main()
 {
     return test_support::run([] {
+        testFootprintExtentRetainsPositiveOverhang();
         testFrontCornerCanCollideWhileRearAxleIsFree();
+        testEquivalentYawsAgreeOnOccupiedEdge();
         testRotatedRectangleCanOverlapOrMissAnObstacleInsideItsWorldBounds();
         testTouchingObstacleEdgesAndCornersOnShiftedGrid();
         testEntireFootprintMustFitInsideHalfOpenMap();

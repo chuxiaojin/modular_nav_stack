@@ -15,8 +15,8 @@ namespace hybrid_astar {
 
 namespace {
 
-// Enclose both the collision checker's rounded grid offsets and all world coordinates
-// that round into a cell in worldToGrid (subtract origin, then divide by resolution).
+// Build conservative outward world bounds for a cell relative to worldToGrid's
+// published FMA edges and collision checker rounding for the goal-tolerance disk check.
 double outwardCellEdge(std::size_t index, double origin, double resolution, double toward)
 {
     const double grid_edge = std::nextafter(static_cast<double>(index), toward);
@@ -148,7 +148,8 @@ bool ObstacleAwareHeuristic::disconnected(const Pose2D& start, double position_t
 
     // Ignore yaw. An unreachable free cell touching the tolerance disk could still
     // contain an acceptable arrival in the start component. Include rectangle edges.
-    // worldToGrid uses a different division formula when a world offset overflows.
+    // When the finite map span overflows subtraction, this double-precision helper
+    // cannot bound cell edges reliably; conservatively fall back to full search.
     if (!std::isfinite(map_.worldMaxX() - map_.originX()) ||
         !std::isfinite(map_.worldMaxY() - map_.originY())) {
         return false;

@@ -2,11 +2,13 @@
 
 #include "hybrid_astar/motion_model.hpp"
 
+#include <cmath>
+
 namespace hybrid_astar::detail {
 
 std::vector<PathPoint> reconstructPath(const std::vector<SearchNode>& nodes, std::size_t goal_index,
                                        const VehicleModel& vehicle, double motion_limit, double margin,
-                                       const Checkpoint& check)
+                                       const CollisionChecker& collision, const Checkpoint& check)
 {
     std::vector<std::size_t> commands;
     auto index = goal_index;
@@ -33,10 +35,30 @@ std::vector<PathPoint> reconstructPath(const std::vector<SearchNode>& nodes, std
             }
             path.back().direction = direction;
             path.back().steering_angle = node.steering_angle;
-            const auto& sample = primitive.samples[i];
+            auto sample = primitive.samples[i];
             const double fraction = static_cast<double>(i) / static_cast<double>(segments);
-            path.push_back({sample.x, sample.y, sample.yaw, Direction::None, 0.0,
-                            start_length + node.arc_length * fraction});
+            const double length = start_length + node.arc_length * fraction;
+            if (!std::isfinite(length) || length <= path.back().accumulated_length) {
+                throw UnrepresentablePath("Path length exceeds the precision of accumulated_length");
+            }
+            const auto& point = path.back();
+            const Pose2D source{point.x, point.y, point.yaw};
+            const double step = length - point.accumulated_length;
+            const auto replay = propagate(source, direction, node.steering_angle, step, vehicle);
+            if (!sameSamplePose(replay, sample)) {
+                if (i == segments) {
+                    throw UnrepresentablePath("Public arc lengths cannot reproduce the primitive endpoint");
+                }
+                // Rounding a cumulative length can shift an intermediate point.
+                // Publish the position reached by the actual outgoing command.
+                sample = replay;
+            }
+            const MotionPrimitive arc{direction, node.steering_angle, step, {source, sample}};
+            if (!samplesWithinMotionLimit(arc, vehicle, motion_limit, margin, check) ||
+                PrimitiveChecks::collision(collision, arc, check)) {
+                throw UnrepresentablePath("Public path segment cannot satisfy the motion or collision bound");
+            }
+            path.push_back({sample.x, sample.y, sample.yaw, Direction::None, 0.0, length});
         }
     }
     return path;

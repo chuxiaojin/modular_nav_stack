@@ -47,6 +47,9 @@ void recordPathStatistics(PlanResult& result, const Pose2D& goal, const detail::
         }
         if (path[i].direction == Direction::Reverse) {
             result.reverse_distance += path[i + 1].accumulated_length - path[i].accumulated_length;
+            if (!isFinite(result.reverse_distance)) {
+                throw detail::UnrepresentablePath("Reverse distance exceeds the public result range");
+            }
         }
         if (i > 0 && path[i - 1].direction != path[i].direction) {
             ++result.gear_switch_count;
@@ -151,7 +154,7 @@ PlanResult detail::planWithClock(const PlannerConfig& config, const VehicleModel
                 checkGoal();
                 PlanResult result;
                 result.path = detail::reconstructPath(context.nodes, current_index, vehicle,
-                                                      motion_limit, config.safety_margin, checkGoal);
+                                                      motion_limit, config.safety_margin, *collision, checkGoal);
                 recordPathStatistics(result, target, checkGoal);
                 result.expanded_nodes = expanded;
                 const auto duration = now(PlanningStage::Finish) - started;
@@ -180,9 +183,13 @@ PlanResult detail::planWithClock(const PlannerConfig& config, const VehicleModel
                 const double steering = config.steering_fractions[i] * vehicle.max_steering_angle;
                 for (Direction direction : {Direction::Forward, Direction::Reverse}) {
                     checkSampling();
-                    const auto primitive = sampleWithCheck(current.pose, direction, steering,
-                                                           config.primitive_length, vehicle,
-                                                           motion_limit, config.safety_margin, checkSampling);
+                    MotionPrimitive primitive;
+                    try {
+                        primitive = sampleWithCheck(current.pose, direction, steering, config.primitive_length,
+                                                    vehicle, motion_limit, config.safety_margin, checkSampling);
+                    } catch (const UnrepresentableMotion&) {
+                        continue;
+                    }
                     if (PrimitiveChecks::collision(*collision, primitive, checkSampling)) {
                         continue;
                     }
@@ -202,6 +209,8 @@ PlanResult detail::planWithClock(const PlannerConfig& config, const VehicleModel
         return failure(PlanStatus::NO_PATH_FOUND, "Open list exhausted");
     } catch (const DeadlineExceeded&) {
         return timeout();
+    } catch (const UnrepresentablePath& error) {
+        return failure(PlanStatus::INTERNAL_ERROR, error.what());
     } catch (const std::exception&) {
         // Fault-only: internal search or reconstruction failed after input validation.
         return failure(PlanStatus::INTERNAL_ERROR, "Internal planner error");

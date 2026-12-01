@@ -1,5 +1,6 @@
 #include "hybrid_astar/planner.hpp"
 #include "hybrid_astar/motion_model.hpp"
+#include "hybrid_astar/collision_checker.hpp"
 #include "search_context.hpp"
 #include "planning_work.hpp"
 #include "scenario_sweep.hpp"
@@ -109,7 +110,7 @@ void testExtremeReverseCostStillFindsFiniteLengthPath()
     CHECK_NEAR(result.reverse_distance, 4.0, 1e-12);
 }
 
-void checkSampledSegments(const std::vector<PathPoint>& path)
+void checkSampledSegments(const std::vector<PathPoint>& path, const VehicleModel& body = vehicle)
 {
     CHECK(path.size() > 1);
     CHECK(path.front().accumulated_length == 0.0);
@@ -117,13 +118,14 @@ void checkSampledSegments(const std::vector<PathPoint>& path)
         const auto& point = path[i];
         const auto& next = path[i + 1];
         const double length = next.accumulated_length - point.accumulated_length;
-        CHECK(length > 0.0);
+        CHECK(std::isfinite(length) && length > 0.0);
+        CHECK(point.x != next.x || point.y != next.y);
         CHECK(point.direction != Direction::None);
         const auto predicted = propagate({point.x, point.y, point.yaw}, point.direction,
-                                         point.steering_angle, length, vehicle);
+                                         point.steering_angle, length, body);
         CHECK_NEAR(next.x, predicted.x, 1e-12);
         CHECK_NEAR(next.y, predicted.y, 1e-12);
-        CHECK_NEAR(next.yaw, predicted.yaw, 1e-12);
+        CHECK_NEAR(shortestAngleDifference(next.yaw, predicted.yaw), 0.0, 1e-12);
     }
     CHECK(path.back().direction == Direction::None);
     CHECK(path.back().steering_angle == 0.0);
@@ -378,6 +380,39 @@ void testEndpointCollisionPrecedesImmediateSuccessAndTimeout()
         checkFailure(goal);
         CHECK(goal.expanded_nodes == 0);
     }
+
+    std::vector<CellState> edge_cells(100, CellState::Free);
+    edge_cells[3 * 10 + 4] = CellState::Occupied;
+    const GridMap edge_map(10, 10, 1, 0, 0, edge_cells);
+    const VehicleModel body{2, 1, 0, 0, 0.5};
+    const CollisionChecker checker(edge_map, body, true, 0);
+    const HybridAStarPlanner edge_planner(config, body);
+    for (double yaw : {0., 2 * kPi}) {
+        for (double y : {2.4, 2.5}) {
+            const Pose2D pose{2.5, y, yaw};
+            const auto result = edge_planner.plan(edge_map, pose, pose);
+            CHECK(result.status == (y == 2.5 ? PlanStatus::START_IN_COLLISION : PlanStatus::SUCCESS));
+            CHECK(checker.isPoseCollision(pose) == (result.status == PlanStatus::START_IN_COLLISION));
+        }
+    }
+}
+
+void testOccupiedStartWithRoundedFrontOverhang()
+{
+    std::vector<CellState> cells(16, CellState::Free);
+    cells[2] = CellState::Occupied;
+    const auto check_start = [&](double resolution, double origin, VehicleModel model,
+                                 double contact_x, double clear_x) {
+        const GridMap map(4, 4, resolution, origin, 0, cells);
+        const HybridAStarPlanner planner(PlannerConfig{}, model);
+        const Pose2D contact{contact_x, resolution / 2, 0}, clear{clear_x, resolution / 2, 0};
+        CHECK(planner.plan(map, clear, clear).success());
+        const auto blocked = planner.plan(map, contact, contact);
+        CHECK(blocked.status == PlanStatus::START_IN_COLLISION);
+        checkFailure(blocked);
+    };
+    check_start(1, -0.7, {0.8, 0.4, 0.2, 0.1, 0.5}, 0.3, 0.29);
+    check_start(0x1p53, -0x1p53, {0x1p53, 1, 1, 0, 0.5}, -0.5, -8);
 }
 
 void testSealedGoalExhaustsSearch()
@@ -574,6 +609,86 @@ void testMixedGearPathStatisticsUseArcLengths()
     CHECK(result.planning_time_ms >= 0.0);
 }
 
+void testUnrepresentablePathLengthCannotSucceed()
+{
+    const GridMap map(7, 4, 5e307, -1.5e308, -1e308, std::vector<CellState>(28, CellState::Free));
+    PlannerConfig config;
+    config.steering_fractions = {0};
+    config.primitive_length = 6e307;
+    config.max_body_point_motion = 5e307;
+    config.position_tolerance = 1e294;
+    const VehicleModel body{1, 0.2, 0, 0.1, 0.5};
+    const HybridAStarPlanner planner(config, body);
+    const Pose2D start{-9e307, 0, 0};
+    const auto finite = planner.plan(map, start, {3e307, 0, 0});
+    CHECK(finite.success());
+    CHECK(finite.path_length == 1.2e308);
+    CHECK(finite.path.back().accumulated_length == finite.path_length);
+    for (std::size_t i = 1; i < finite.path.size(); ++i) {
+        CHECK(std::isfinite(finite.path[i].accumulated_length));
+        CHECK(finite.path[i].accumulated_length > finite.path[i - 1].accumulated_length);
+    }
+
+    checkSampledSegments(finite.path, body);
+
+    const auto overflow = planner.plan(map, start, {9e307, 0, 0});
+    CHECK(overflow.status == PlanStatus::INTERNAL_ERROR);
+    checkFailure(overflow);
+}
+
+void testUnrepresentableSuccessorPreservesQueuedStraightGoal()
+{
+    constexpr double x = 0x1p50;
+    const GridMap map(40, 40, 0.5, x - 10, 0, std::vector<CellState>(1600, CellState::Free));
+    const Pose2D start{x, 4, kPi / 2}, goal{x, 4.5, kPi / 2};
+    const VehicleModel body{1, 0.6, 0.2, 0.2, 0.5};
+    PlannerConfig config;
+    config.position_tolerance = 0.01;
+    std::vector<PathPoint> straight;
+    for (const std::vector<double>& steering : {std::vector<double>{0}, {0, -1, 1}}) {
+        config.steering_fractions = steering;
+        const auto result = HybridAStarPlanner(config, body).plan(map, start, goal);
+        CHECK(result.success());
+        CHECK(result.expanded_nodes == 1);
+        CHECK(result.path.back().x == goal.x && result.path.back().y == goal.y);
+        CHECK(result.path_length == 0.5);
+        if (straight.empty()) straight = result.path;
+        CHECK(result.path == straight);
+    }
+}
+
+void testSuccessfulLargeOriginPathReplaysEverySegment()
+{
+    PlannerConfig config;
+    config.steering_fractions = {0};
+    config.max_body_point_motion = 0.5;
+    config.position_tolerance = 0.01;
+    const VehicleModel body{1, 0.6, 0.2, 0.2, 0.5};
+    for (const double x : {0x1p50 + 10, 0x1p51 + 10}) {
+        const GridMap map(40, 40, 0.5, x - 10, 0, std::vector<CellState>(1600, CellState::Free));
+        const auto result = HybridAStarPlanner(config, body).plan(map, {x, 4, 0}, {x + 0.5, 4, 0});
+        if (result.success()) {
+            checkSampledSegments(result.path, body);
+            CHECK(result.path.back().x == x + 0.5);
+            CHECK(result.path_length == 0.5);
+        } else {
+            CHECK(x == 0x1p51 + 10);
+            CHECK(result.status == PlanStatus::NO_PATH_FOUND);
+            checkFailure(result);
+        }
+    }
+}
+
+void testOnlyCurvedActionExceedsSampleCapacity()
+{
+    PlannerConfig config;
+    config.steering_fractions = {-1, 0};
+    const VehicleModel short_axle{1e-30, 0.6, 1, 0.2, 0.5};
+    const auto result = HybridAStarPlanner(config, short_axle).plan(clearMap(), {2, 2, 0}, {2.5, 2, 0});
+    CHECK(result.success());
+    CHECK(result.path_length == 0.5);
+}
+
 void testInternalSamplingFailureDoesNotEscapePlan()
 {
     PlannerConfig config;
@@ -666,6 +781,7 @@ int main()
                            testInvalidPosesPrecedeCollisionAndTimeout, testInvalidVehicleFailsBeforeEndpointChecks,
                            testInflatedFootprintOverflowIsInvalidInput, testInvalidConfigFailsBeforeImmediateSuccess,
                            testEndpointCollisionPrecedesImmediateSuccessAndTimeout,
+                           testOccupiedStartWithRoundedFrontOverhang,
                            testSealedGoalExhaustsSearch, testObstacleAwareRejectsSealedGoalBeforeExpansion,
                            testRoundedGoalDistanceAllowsStraightArrivalAcrossWall,
                            testObstacleAwareAllowsReachableGoalToleranceAcrossWall,
@@ -674,8 +790,9 @@ int main()
                            testDeadlineCheckpoint<PlanningStage::Field, 3>, testDeadlineCheckpoint<PlanningStage::Sampling, 3>,
                            testDeadlineCheckpoint<PlanningStage::Goal, 1>, testDeadlineCheckpoint<PlanningStage::Goal, 2>,
                            testRootGoalBypassesFieldWork, testTimeLimitBeforeFinalSuccess,
-                           testMixedGearPathStatisticsUseArcLengths,
-                           testInternalSamplingFailureDoesNotEscapePlan}) {
+                           testMixedGearPathStatisticsUseArcLengths, testUnrepresentablePathLengthCannotSucceed,
+                           testUnrepresentableSuccessorPreservesQueuedStraightGoal,
+                           testSuccessfulLargeOriginPathReplaysEverySegment, testOnlyCurvedActionExceedsSampleCapacity, testInternalSamplingFailureDoesNotEscapePlan}) {
         if (test_support::run(test) != EXIT_SUCCESS) {
             status = EXIT_FAILURE;
         }

@@ -1,9 +1,8 @@
 #pragma once
 
+#include "hybrid_astar/detail/footprint_extents.hpp"
 #include "hybrid_astar/grid_map.hpp"
 #include "hybrid_astar/motion_model.hpp"
-
-#include <array>
 
 namespace hybrid_astar {
 namespace detail { struct PrimitiveChecks; }
@@ -22,7 +21,7 @@ public:
 private:
     friend struct detail::PrimitiveChecks;
     const GridMap& map_;
-    std::array<Point2D, 4> local_corners_;
+    detail::FootprintExtents extents_;
     double wheelbase_;
     bool unknown_is_obstacle_;
 };

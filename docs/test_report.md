@@ -2,6 +2,8 @@
 
 ## 验证基线
 
+2026-12-01 在 `5ccfacf` 基线上完成全分支审查修复波次，解决 C1（车身尺寸与安全余量先在补偿扩展精度下求和再向外取整，避免 `double` 向内舍入漏判接触）、I1（碰撞接口对输入及原语航向角执行 `normalizeAngle` 规范化）、I2（路径重建与统计检查累积弧长及倒车距离的有限性与严格递增，不可表示时返回 `INTERNAL_ERROR` 与空路径）、I3（单步原语因局部坐标/精度不可表示抛出的 `UnrepresentableMotion` 由规划器跳过而不丢弃队列中的可行路径）、I4（采样与路径重建验证相邻导出位姿可由 `propagate` 重放）以及 `src/heuristic.cpp` 两处过时注释。在最终修改后的全套验收验证中，两次 Debug CTest 均为 12/12（47.35 s、46.24 s），Release CTest 为 12/12（12.96 s）；`test_scenarios --audit` 全部 12 组场景状态及非耗时统计与基线一致，8 个成功用例及其重复运行均通过独立扫掠复核；独立 README 公开 API 示例编译并运行通过；障碍与欧氏 Demo 分别输出 `SUCCESS heuristic=obstacle path_points=253 expanded_nodes=4958` 和 `SUCCESS heuristic=euclidean path_points=267 expanded_nodes=8077`；Python 可视化测试 21/21 通过，无界面 `--show-footprints` 成功生成非空 PNG。
+
 2026-11-30 以 `650d1e1` 为基线复核栅格坐标一致性。分辨率为 0.19、原点为 −2.57 时，车头到达公开栅格线 x=1024，位姿和原语均判为碰撞；前进距离从 0.125 缩短至 0.0625 后均可通过。独立的公开规划器用例分别返回 `GOAL_IN_COLLISION`（空路径）和 `SUCCESS`（3 个点）。在精确边界为 −256 的斜穿用例中，较短原语也通过。仅使用普通乘加会漏掉 −256 处的碰撞，仅使用扩展精度 FMA 会漏掉 x=1024 的接触。
 
 本轮聚焦 CTest 为 4/4，两次完整 Debug CTest 均为 12/12（44.77 s、45.74 s），全新 Release CTest 为 12/12（13.23 s）。双模式审计的 12 个场景结果符合预期，8 个成功结果及其重复运行均通过独立扫掠复核。与基线逐字段比较，全部路径点、扩展数及其余非耗时统计相同。另用独立大整数运算检查 6,000 组边界，覆盖精确乘积、公开舍入、锚点平移和向外取整。[地图用例](../tests/test_grid_map.cpp) · [碰撞用例](../tests/test_collision_checker.cpp)
@@ -118,7 +120,7 @@ test -s build/demo-output/footprints.png
 
 所有成功结果先由场景测试复核终点容差、逐段运动学、车身扫掠采样和统计。独立复核从公开的路径和地图数据积分每段圆弧，坐标与航向容差为 `1e-10`。它将弧段划成至多 0.005 m 的子段，以中点处车身矩形加上 $(1+|\kappa|\rho)\times\text{子段弧长}/2$ 的位移界及 `1e-10 m` 的数值余量包住每段扫掠，再将矩形依次沿各占用格的四条边裁剪，检查无重叠且全部在地图内。八个成功用例的首次及重复路径均通过。复核还使用一条起点、中点和终点均无碰撞的合成弧段，确认能够检出它在采样区间内经过的障碍。[独立圆弧与扫掠实现](../tests/scenario_sweep.hpp)
 
-每种模式的重复调用逐点比较坐标、航向、方向、转向和累积弧长，并比较状态、扩展数、路径长、倒车距离、换挡次数及终点误差，所有比较均相等。C 的整条路径为倒车，换挡次数为零。独立的前进再倒车用例确认两段弧长、倒车距离和一次换挡。[场景的重复检查](../tests/test_scenarios.cpp#L47) · [路径点比较](../include/hybrid_astar/types.hpp#L68) · [混合挡位统计测试](../tests/test_planner.cpp#L557)
+每种模式的重复调用逐点比较坐标、航向、方向、转向和累积弧长，并比较状态、扩展数、路径长、倒车距离、换挡次数及终点误差，所有比较均相等。C 的整条路径为倒车，换挡次数为零。独立的前进再倒车用例确认两段弧长、倒车距离和一次换挡。[场景的重复检查](../tests/test_scenarios.cpp#L47) · [路径点比较](../include/hybrid_astar/types.hpp#L68) · [混合挡位统计测试](../tests/test_planner.cpp#L592)
 
 从干净检出的仓库根目录运行以下命令即可重跑两个启发式的状态、统计、重复性和独立扫掠验证。Release 构建可缩短复跑时间，耗时会随构建类型和机器负载变化。
 
@@ -135,15 +137,15 @@ cmake --build build/scenario-audit --target test_scenarios
 | `PlanStatus` | 直接验证 |
 | --- | --- |
 | `SUCCESS` | 空旷、绕行、倒车、宽通道成功。[场景测试](../tests/test_scenarios.cpp) |
-| `INVALID_INPUT` | 检查非有限位姿、无效车辆和配置，以及膨胀车身尺寸溢出。[规划器测试](../tests/test_planner.cpp#L306) |
-| `START_IN_COLLISION` | 起点碰撞优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L359) |
-| `GOAL_IN_COLLISION` | 目标碰撞优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L359) |
-| `NO_PATH_FOUND` | 封闭目标的搜索耗尽及障碍连通性提前退出。[封闭目标测试](../tests/test_planner.cpp#L383) |
-| `MAX_EXPANSIONS_REACHED` | 节点上限为 1 时只扩展一个节点。[扩展限制测试](../tests/test_planner.cpp#L459) |
-| `TIMEOUT` | 首次扩展前、距离场构建中、原语采样中、重建中及返回成功前触发时限均返回空路径。[时限测试](../tests/test_planner.cpp#L488) |
-| `INTERNAL_ERROR` | 通过输入校验的极小正采样间距使所需采样数超出容器上限。规划器返回空路径并保留一次扩展的统计。用同一配置运行两次额外确认消息为 `Internal planner error`。[故障测试](../tests/test_planner.cpp#L577) |
+| `INVALID_INPUT` | 检查非有限位姿、无效车辆和配置，以及膨胀车身尺寸溢出。[规划器测试](../tests/test_planner.cpp#L308) |
+| `START_IN_COLLISION` | 起点碰撞（含等价航向角及外扩前悬接触）优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L361) · [前悬舍入用例](../tests/test_planner.cpp#L400) |
+| `GOAL_IN_COLLISION` | 目标碰撞优先于立即成功或超时。[端点测试](../tests/test_planner.cpp#L361) |
+| `NO_PATH_FOUND` | 封闭目标的搜索耗尽及障碍连通性提前退出。[封闭目标测试](../tests/test_planner.cpp#L418) |
+| `MAX_EXPANSIONS_REACHED` | 节点上限为 1 时只扩展一个节点。[扩展限制测试](../tests/test_planner.cpp#L494) |
+| `TIMEOUT` | 首次扩展前、距离场构建中、原语采样中、重建中及返回成功前触发时限均返回空路径。[时限测试](../tests/test_planner.cpp#L523) |
+| `INTERNAL_ERROR` | 通过输入校验的极小正采样间距使所需采样数超出容器上限，规划器返回空路径、保留一次扩展统计并返回固定消息 `Internal planner error`；重建路径长度不可表示时亦返回 `INTERNAL_ERROR` 与空路径。[故障测试](../tests/test_planner.cpp#L692) · [不可表示路径长度](../tests/test_planner.cpp#L612) |
 
-`HybridAStarPlanner::plan()` 通过输入及端点校验后，在规划阶段分别将时限到期映射到 `TIMEOUT`，将启发式构建、搜索或路径重建中的 `std::exception` 映射到 `INTERNAL_ERROR` 并返回上述固定消息。车身构造中的尺寸溢出由单独的 `std::overflow_error` 分支转换为 `INVALID_INPUT`。[异常与状态分支](../src/planner.cpp#L64)
+`HybridAStarPlanner::plan()` 通过输入及端点校验后，在规划阶段分别将时限到期映射到 `TIMEOUT`，将路径重建中的 `UnrepresentablePath` 映射到 `INTERNAL_ERROR` 并返回具体原因消息，将启发式构建、搜索或路径重建中的其他 `std::exception` 映射到 `INTERNAL_ERROR` 并返回 `Internal planner error`。车身构造中的尺寸溢出由单独的 `std::overflow_error` 分支转换为 `INVALID_INPUT`。[异常与状态分支](../src/planner.cpp#L73)
 
 ## V1.0 验收清单
 
@@ -154,13 +156,13 @@ cmake --build build/scenario-audit --target test_scenarios
 - [x] 地图坐标转换通过测试。[worldToGrid 与 gridToWorld 测试](../tests/test_grid_map.cpp)
 - [x] 车辆运动学模型通过测试。[车辆几何、直线及圆弧测试](../tests/test_motion_model.cpp#L39)
 - [x] 前进与倒车均能正确传播状态。[双向直线与圆弧传播测试](../tests/test_motion_model.cpp#L86) · [倒车场景](#综合场景)
-- [x] 碰撞检测考虑车身尺寸。[车身角点碰撞测试](../tests/test_collision_checker.cpp#L23) · [两种通道宽度](#综合场景)
-- [x] 运动原语中间轨迹参与碰撞检查。[单格墙](../tests/test_planner.cpp#L262) · [对角墙](../tests/test_planner.cpp#L621) · [弯道安全余量与边界](../tests/test_collision_checker.cpp#L197)
-- [x] Hybrid A* 能够完成基本路径搜索。[基本搜索测试](../tests/test_planner.cpp#L132) · [场景 A](#综合场景)
+- [x] 碰撞检测考虑车身尺寸。[车身角点碰撞测试](../tests/test_collision_checker.cpp#L24) · [两种通道宽度](#综合场景)
+- [x] 运动原语中间轨迹参与碰撞检查。[单格墙](../tests/test_planner.cpp#L264) · [对角墙](../tests/test_planner.cpp#L736) · [弯道安全余量与边界](../tests/test_collision_checker.cpp#L298)
+- [x] Hybrid A* 能够完成基本路径搜索。[基本搜索测试](../tests/test_planner.cpp#L134) · [场景 A](#综合场景)
 - [x] 代价函数包含已设计的代价项。[转移代价测试](../tests/test_state_cost.cpp#L155)
 - [x] 搜索状态键能够正确处理动作历史。[方向和转向历史测试](../tests/test_state_cost.cpp#L126)
 - [x] 路径重建输出连续路径。[路径逐段验证](../tests/scenario_test_utils.hpp#L68) · [独立圆弧与扫掠结果](#综合场景)
-- [x] 结果包含必要统计信息。[PlanResult 定义](../include/hybrid_astar/types.hpp#L86) · [混合挡位统计测试](../tests/test_planner.cpp#L557) · [实测统计](#综合场景)
+- [x] 结果包含必要统计信息。[PlanResult 定义](../include/hybrid_astar/types.hpp#L86) · [混合挡位统计测试](../tests/test_planner.cpp#L592) · [实测统计](#综合场景)
 - [x] 五类综合场景均有测试记录。[场景 A–E 的双模式结果](#综合场景)
 - [x] Python 可视化工具能够展示地图和路径。[绘图代码](../tools/visualize.py#L196) · [PNG 实测](#构建公开-api-与-demo)
 - [x] README 能指导他人构建并运行 Demo。[README 构建和使用说明](../README.md#构建和测试) · [命令实测](#构建公开-api-与-demo)

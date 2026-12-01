@@ -1,9 +1,12 @@
 #include "hybrid_astar/vehicle_model.hpp"
 
 #include "hybrid_astar/math_utils.hpp"
+#include "hybrid_astar/detail/footprint_extents.hpp"
+#include "grid_coordinates.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace hybrid_astar {
@@ -37,7 +40,7 @@ double minimumTurningRadius(const VehicleModel& vehicle)
     return vehicle.wheelbase / std::tan(vehicle.max_steering_angle);
 }
 
-std::array<Point2D, 4> localFootprint(const VehicleModel& vehicle, double safety_margin)
+detail::FootprintExtents detail::footprintExtents(const VehicleModel& vehicle, double safety_margin)
 {
     if (const auto error = validateVehicleModel(vehicle)) {
         throw std::invalid_argument(*error);
@@ -45,19 +48,52 @@ std::array<Point2D, 4> localFootprint(const VehicleModel& vehicle, double safety
     if (!isFinite(safety_margin) || safety_margin < 0.0) {
         throw std::invalid_argument("safety_margin must be finite and nonnegative");
     }
-    const double rear = -vehicle.rear_overhang - safety_margin;
-    const double front = vehicle.wheelbase + vehicle.front_overhang + safety_margin;
-    const double side = vehicle.width / 2.0 + safety_margin;
-    if (!isFinite(rear) || !isFinite(front) || !isFinite(side)) {
+    // All inputs are binary64. Preserve the residual before rounding each
+    // physical extent outwards, even when an overhang is below one wide ULP.
+    const auto wheel_and_nose = twoSum(vehicle.wheelbase, vehicle.front_overhang);
+    long double front = outward(wheel_and_nose).max;
+    if (safety_margin != 0) {
+        SumExpansion nose;
+        nose.add(wheel_and_nose.error);
+        nose.add(wheel_and_nose.value);
+        nose.add(safety_margin);
+        front = nose.bounds().max;
+    }
+    const FootprintExtents extents{outward(twoSum(vehicle.rear_overhang, safety_margin)).max,
+                                   front, outward(twoSum(0.5L * vehicle.width, safety_margin)).max};
+    constexpr auto limit = std::numeric_limits<double>::max();
+    if (extents.rear > limit || extents.front > limit || extents.side > limit) {
         throw std::overflow_error("inflated footprint exceeds coordinate range");
     }
-    return {{{rear, -side}, {front, -side}, {front, side}, {rear, side}}};
+    return extents;
+}
+
+static double roundExtentUp(long double extent)
+{
+    const auto rounded = static_cast<double>(extent);
+    return rounded < extent ? std::nextafter(rounded, std::numeric_limits<double>::infinity()) : rounded;
+}
+
+std::array<Point2D, 4> detail::FootprintExtents::roundedCorners() const
+{
+    const double x_min = -roundExtentUp(rear), x_max = roundExtentUp(front);
+    const double y_max = roundExtentUp(side);
+    return {{{x_min, -y_max}, {x_max, -y_max}, {x_max, y_max}, {x_min, y_max}}};
+}
+
+long double detail::FootprintExtents::radius() const
+{
+    return std::hypot(std::max(rear, front), side);
+}
+
+std::array<Point2D, 4> localFootprint(const VehicleModel& vehicle, double safety_margin)
+{
+    return detail::footprintExtents(vehicle, safety_margin).roundedCorners();
 }
 
 double footprintRadius(const VehicleModel& vehicle, double safety_margin)
 {
-    const auto corners = localFootprint(vehicle, safety_margin);
-    return std::hypot(std::max(-corners[0].x, corners[1].x), corners[1].y);
+    return roundExtentUp(detail::footprintExtents(vehicle, safety_margin).radius());
 }
 
 }  // namespace hybrid_astar

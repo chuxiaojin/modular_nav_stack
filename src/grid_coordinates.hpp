@@ -53,7 +53,7 @@ inline Interval translate(Interval interval, long double shift)
 // Grow a low-to-high, nonoverlapping expansion with error-free additions.
 // Four terms suffice for index*resolution (high and low), origin and -anchor.
 // The fifth slot allows an exact comparison against a rounding candidate.
-class EdgeExpansion {
+class SumExpansion {
 public:
     void add(long double value)
     {
@@ -183,7 +183,7 @@ public:
         const auto i = static_cast<long double>(index);
         const auto step = static_cast<long double>(grid_.resolution);
         const auto product = i * step;
-        EdgeExpansion line;
+        SumExpansion line;
         line.add(std::fma(i, step, -product));
         line.add(product);
         line.add(grid_.origin);

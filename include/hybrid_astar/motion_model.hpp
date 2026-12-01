@@ -21,7 +21,8 @@ Pose2D propagate(const Pose2D& start, Direction direction, double steering_angle
 // Includes the start with normalized yaw, half-arc pose and propagated endpoint. The bound
 // applies to all points of the footprint inflated by safety_margin. A rounding
 // violation triggers a further subdivision of each half. Throws std::range_error when
-// world coordinates overflow or the refined samples still exceed the bound.
+// world coordinates overflow, successive samples cannot replay their outgoing arc,
+// or the refined samples still exceed the bound.
 MotionPrimitive samplePrimitive(const Pose2D& start, Direction direction, double steering_angle,
                                 double arc_length, const VehicleModel& vehicle,
                                 double max_body_point_motion, double safety_margin = 0.0);

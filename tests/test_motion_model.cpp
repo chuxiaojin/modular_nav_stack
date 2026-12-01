@@ -163,6 +163,27 @@ void testRoundedWorldStepsRespectTheMotionLimit()
     }
 }
 
+void testRoundedSamplesPreserveOutgoingArcContinuity()
+{
+    const VehicleModel body{1, 0.6, 0.2, 0.2, 0.5};
+    const Pose2D coarse{0x1p51 + 10, 4, 0};
+    CHECK(throwsAs<std::range_error>([&] { samplePrimitive(coarse, forward, 0, 0.5, body, 0.5); }));
+    // A small y displacement also exposes an x jump without duplicate positions.
+    CHECK(throwsAs<std::range_error>([&] {
+        samplePrimitive({coarse.x, 4, 0.1}, forward, 0, 0.5, body, 0.5);
+    }));
+    // A quarter metre is representable throughout the translated control.
+    const Pose2D start{0x1p50 + 10, 4, 0};
+    const auto motion = samplePrimitive(start, forward, 0, 0.5, body, 0.5);
+    CHECK(motion.samples.size() == 3);
+    CHECK(motion.samples.back().x == start.x + 0.5);
+    const double step = motion.arc_length / (motion.samples.size() - 1);
+    for (std::size_t i = 1; i < motion.samples.size(); ++i) {
+        checkPose(propagate(motion.samples[i - 1], motion.direction, motion.steering_angle,
+                            step, body), motion.samples[i], 1e-12);
+    }
+}
+
 void testUnrepresentableSamplingJumpIsRejected()
 {
     constexpr Pose2D start{0x1p53, 0, 0};
@@ -224,6 +245,7 @@ int main()
         testRoundedWorldStepsRespectTheMotionLimit();
         testSampleCoordinateOverflowIsRejected();
         testPropagatedCoordinateOverflowIsRejected();
+        testRoundedSamplesPreserveOutgoingArcContinuity();
         testUnrepresentableSamplingJumpIsRejected();
         testSampleStartYawIsCanonical();
         testVehicleValidation();

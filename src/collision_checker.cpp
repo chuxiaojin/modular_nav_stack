@@ -1,4 +1,5 @@
 #include "hybrid_astar/collision_checker.hpp"
+#include "hybrid_astar/math_utils.hpp"
 #include "grid_coordinates.hpp"
 #include "primitive_checks.hpp"
 
@@ -36,9 +37,9 @@ struct Box {
     }
 };
 
-Box footprintBox(const std::array<Point2D, 4>& corners)
+Box footprintBox(detail::FootprintExtents extents)
 {
-    return {{corners[0].x, corners[1].x}, {corners[0].y, corners[2].y}};
+    return {{-extents.rear, extents.front}, {-extents.side, extents.side}};
 }
 
 Box rotatedBounds(Box box, Vector2 heading)
@@ -193,7 +194,7 @@ bool finitePose(const Pose2D& pose)
 
 CollisionChecker::CollisionChecker(const GridMap& map, const VehicleModel& vehicle,
                                    bool unknown_is_obstacle, double safety_margin)
-    : map_(map), local_corners_(localFootprint(vehicle, safety_margin)),
+    : map_(map), extents_(detail::footprintExtents(vehicle, safety_margin)),
       wheelbase_(vehicle.wheelbase), unknown_is_obstacle_(unknown_is_obstacle)
 {
 }
@@ -203,9 +204,9 @@ bool CollisionChecker::isPoseCollision(const Pose2D& pose) const
     if (!finitePose(pose)) {
         return true;
     }
-    const auto yaw = static_cast<long double>(pose.yaw);
+    const long double yaw = normalizeAngle(pose.yaw);
     return MapQuery{map_, pose, unknown_is_obstacle_, {}}.intersects(
-        footprintBox(local_corners_), {{0, 0}, {std::cos(yaw), std::sin(yaw)}});
+        footprintBox(extents_), {{0, 0}, {std::cos(yaw), std::sin(yaw)}});
 }
 
 bool CollisionChecker::isPrimitiveCollision(const MotionPrimitive& primitive) const
@@ -225,15 +226,15 @@ bool detail::PrimitiveChecks::collision(const CollisionChecker& checker,
     }
 
     const MapQuery query{checker.map_, samples.front(), checker.unknown_is_obstacle_, check};
-    const auto body = footprintBox(checker.local_corners_);
-    const long double radius = std::hypot(std::max(-body.x.min, body.x.max), body.y.max);
+    const auto body = footprintBox(checker.extents_);
+    const long double radius = checker.extents_.radius();
     // Use the same steering curvature as the sampler.
     const auto curvature = std::tan(primitive.steering_angle) / static_cast<long double>(checker.wheelbase_);
     const ArcSweep sweep{query, body, radius, curvature};
     const long double length = primitive.arc_length;
     const auto step = (primitive.direction == Direction::Forward ? length : -length) / (samples.size() - 1);
     const auto bounds = sweep.enclosure(step);
-    const long double yaw = samples.front().yaw;
+    const long double yaw = normalizeAngle(samples.front().yaw);
     const Placement root{{0, 0}, {std::cos(yaw), std::sin(yaw)}};
     auto start = root;
     long double start_error = 0;
@@ -257,7 +258,7 @@ bool detail::PrimitiveChecks::collision(const CollisionChecker& checker,
         // arc. A heading discrepancy shifts points within radius + |step|
         // of the axle by at most that radius times the angular discrepancy.
         const long double turn_error = std::remainder(
-            (static_cast<long double>(sample.yaw) - yaw) - curvature * (i * step), revolution);
+            (static_cast<long double>(normalizeAngle(sample.yaw)) - yaw) - curvature * (i * step), revolution);
         const auto end_error = std::abs(dx) + std::abs(dy) +
                                std::abs(turn_error) * (radius + std::abs(step));
         const auto uncertainty = roundoff + std::max(start_error, end_error);
