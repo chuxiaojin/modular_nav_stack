@@ -16,13 +16,11 @@ $$
 
 ## 车身碰撞与原语采样
 
-<!-- [Antigravity handoff]: Added compensated outward footprint extent (C1) and canonical yaw normalization (I1) notes for Codex's b2ec0e5 fix. -->
 局部车身矩形的纵向范围从负的后悬长到轴距加前悬长，横向范围为半车宽对称区间。`wheelbase + front_overhang`、`rear_overhang` 和半车宽各自加上 `safety_margin` 时先在补偿扩展精度下求和并向外取整，避免 `double` 舍入缩小车身。碰撞接口先用 `normalizeAngle` 规范化输入航向角，再按位姿旋转和平移。先检查车身是否全部在地图内，再用世界轴上的包围盒找候选栅格，并在车身纵、横两轴上做分离轴测试。闭区间重叠计入碰撞，因此车身接触障碍的边或角即被拒绝。占用栅格始终阻塞，未知栅格由 `unknown_is_obstacle` 控制。
 
 碰撞查询以当前位姿或原语起点为坐标锚点。内部栅格线的区间同时包住公开边界和用地图参数精确计算的边界。乘积的 FMA 残差与逐次加法的舍入残差一直保留到减去锚点之后，再向外取整。候选格二分查找和矩形投影使用同一组区间，阻塞格使用下边界的最小值和上边界的最大值。在这段舍入差内的净空可能按接触处理。有限的地图上界遵从公开值；若该值上溢，则用精确计算的地图范围检查车身。[栅格坐标实现](../src/grid_coordinates.hpp)
 
-<!-- [Antigravity handoff]: Added outgoing propagate replay verification (I4) and UnrepresentableMotion candidate-skipping (I3) notes for Codex's b2ec0e5 fix. -->
-膨胀矩形最远角点离后轴中心的距离为 $\rho$。规划和重建共用位移上限 $b=\min(\text{max_body_point_motion},r)$，其中 $r$ 为地图分辨率。每单位弧长的车身点位移至多为 $1+|\kappa|\rho$。等长区间数至少为 $\lceil\ell(1+|\kappa|\rho)/b\rceil$，向上取到至少为 2 的偶数，使采样包含起点、半程和终点。实现复核相邻采样点未退化为重复坐标、可经公开 `propagate` 在 `1e-12`（米/弧度）容差内重放对应弧段，以及返回位姿与角点的位移界；舍入导致越限时在两半各增加一个区间。单个动作若因坐标溢出或精度不足无法表示，则抛出 `std::range_error`（内部为 `UnrepresentableMotion`），规划器将其视为不可用候选动作跳过而不中止搜索。[采样实现](../src/motion_model.cpp)
+膨胀矩形最远角点离后轴中心的距离为 $\rho$。规划和重建共用位移上限 $b=\min(\text{max_body_point_motion},r)$，其中 $r$ 为地图分辨率。每单位弧长的车身点位移至多为 $1+|\kappa|\rho$。等长区间数至少为 $\lceil\ell(1+|\kappa|\rho)/b\rceil$，向上取到至少为 2 的偶数，使采样包含起点、半程和终点。实现先校验与转向无关的全局采样容量下限，再校验曲率相关容量，并复核相邻采样点未退化为重复坐标、可经公开 `propagate` 在 `1e-12`（米/弧度）容差内重放对应弧段以及返回位姿与角点的位移界；若舍入导致越限或重放偏差，则按最多 16 次偶数细分（每轮同步尝试等分位姿与逐段推进回退并保持终点与半程一致）在时限检查下重试。单个动作若因坐标溢出或精度不足仍无法表示，则抛出 `std::range_error`（内部为 `UnrepresentableMotion`），规划器将其视为不可用候选动作跳过而不中止搜索。[采样实现](../src/motion_model.cpp)
 
 对相邻采样点间弧长为 $h$ 的每一段，在该段起点车身坐标系中取包住两端车身的矩形。直行时该矩形就是扫掠区域。转弯时，车身上任一点相对弧长的二阶导数模长至多为 $M=|\kappa|(1+|\kappa|\rho)$，所以该点与两端线性插值的距离至多为 $Mh^2/8$。矩形四边按这一上界向外扩展，再计入数值余量及公开采样位姿相对理想圆弧的偏差。只有当整个包围矩形处于地图内且与阻塞栅格分离时，才接受该段。曲线段若仍有重叠则检查中点并二分；深度达到 20 或车身位移上界降到 $10^{-6}\min(r,\rho)$ 时，剩余重叠按碰撞处理。细分和大范围栅格查询均检查规划时限。[碰撞检查实现](../src/collision_checker.cpp)
 
@@ -41,7 +39,6 @@ $$
 
 搜索内部在 `long double` 精度下计算转移代价、累积代价和优先级。加法超过该类型的表示上限时饱和到最大有限值，继续按启发值和插入顺序处理平局。公开的 `transitionCost` 仍返回 `double`，超出其范围时抛出 `std::overflow_error`。
 
-<!-- [Antigravity handoff]: Added finite/increasing accumulated_length, outgoing arc replay, and UnrepresentablePath -> INTERNAL_ERROR notes (I2, I4) for Codex's b2ec0e5 fix. -->
 重建沿父索引取回运动原语并重新采样。每个点的方向与转向作用于到下一点的弧段，末点记录 `None`、零转向。重建过程中会检查累积弧长 `accumulated_length` 保持有限且严格递增，并用公开 `propagate` 重放每段导出弧段以重新核验位移上限与扫掠碰撞边界；若重建路径长度不可表示或倒车距离非有限，则返回空路径与 `INTERNAL_ERROR`。统计用弧长累积计算长度及倒车距离，从相邻行驶弧段计数换挡，并记录扩展数、耗时及终点位置和航向误差。输入及两端碰撞检查通过后，起点已满足目标容差即返回。其余搜索在距离场构建、原语采样及重建中分批检查时限，并在接受成功前再次检查。[状态离散化](../src/state_discretizer.cpp) · [代价函数](../src/cost_function.cpp) · [搜索上下文](../src/search_context.hpp) · [规划器](../src/planner.cpp) · [路径重建](../src/path_reconstruction.cpp)
 
 ## 启发式保证与限制

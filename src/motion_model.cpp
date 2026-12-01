@@ -146,6 +146,12 @@ MotionPrimitive detail::sampleWithCheck(const Pose2D& start, Direction direction
     if (!isFinite(max_body_point_motion) || max_body_point_motion <= 0.0) {
         throw std::invalid_argument("max_body_point_motion must be finite and positive");
     }
+    MotionPrimitive primitive{direction, steering_angle, arc_length, {}};
+    // The length/limit lower bound applies even with zero steering and must precede action-local checks.
+    if (std::ceil(static_cast<long double>(arc_length) / max_body_point_motion) >=
+        primitive.samples.max_size()) {
+        throw std::length_error("motion primitive has too many samples");
+    }
     if (std::abs(curvature * arc_length) > std::numeric_limits<double>::max()) {
         throw UnrepresentableMotion("heading change exceeds numeric range");
     }
@@ -153,13 +159,7 @@ MotionPrimitive detail::sampleWithCheck(const Pose2D& start, Direction direction
     const auto radius = body.radius();
     const long double max_arc_step = max_body_point_motion / (1.0 + std::abs(curvature) * radius);
     const long double substeps = std::ceil(arc_length / max_arc_step);
-    MotionPrimitive primitive{direction, steering_angle, arc_length, {}};
     if (!std::isfinite(substeps) || substeps >= primitive.samples.max_size()) {
-        // The length/limit lower bound applies even with zero steering.
-        if (std::ceil(static_cast<long double>(arc_length) / max_body_point_motion) >=
-            primitive.samples.max_size()) {
-            throw std::length_error("motion primitive has too many samples");
-        }
         throw UnrepresentableMotion("curvature requires too many samples for this action");
     }
     const auto needed = static_cast<std::size_t>(std::max(2.0L, substeps));
@@ -167,11 +167,19 @@ MotionPrimitive detail::sampleWithCheck(const Pose2D& start, Direction direction
     const auto corners = body.roundedCorners();
     const Pose2D canonical_start{start.x, start.y, normalizeAngle(start.yaw)};
     const double signed_length = direction == Direction::Forward ? arc_length : -arc_length;
-    // Refine both halves if rounded world coordinates violate the limit.
-    for (const auto intervals : {count, count + 2}) {
-        if (intervals >= primitive.samples.max_size()) {
+    const Pose2D half_pose = poseAtDistance(canonical_start, curvature, signed_length * 0.5);
+    const Pose2D end_pose = poseAtDistance(canonical_start, curvature, signed_length);
+    constexpr std::size_t max_refinements = 16;
+    // Refine both halves if rounded world coordinates violate the limit or outgoing replay.
+    for (std::size_t attempt = 0; attempt < max_refinements; ++attempt) {
+        if (attempt > 0 && check) {
+            check();
+        }
+        const std::size_t extra = 2 * attempt;
+        if (extra >= primitive.samples.max_size() - count) {
             break;
         }
+        const std::size_t intervals = count + extra;
         primitive.samples.clear();
         primitive.samples.reserve(std::min<std::size_t>(intervals + 1, 4096));
         primitive.samples.push_back(canonical_start);
@@ -183,6 +191,24 @@ MotionPrimitive detail::sampleWithCheck(const Pose2D& start, Direction direction
             primitive.samples.push_back(poseAtDistance(canonical_start, curvature, signed_length * fraction));
         }
         if (samplesRespectMotionLimit(primitive, curvature, corners, radius, max_body_point_motion, check)) {
+            return primitive;
+        }
+
+        // Fall back to sequential propagation when root-relative rounding misses adjacent replay by 1 ULP.
+        primitive.samples.clear();
+        primitive.samples.reserve(std::min<std::size_t>(intervals + 1, 4096));
+        primitive.samples.push_back(canonical_start);
+        const double step = arc_length / static_cast<double>(intervals);
+        const double signed_step = direction == Direction::Forward ? step : -step;
+        for (std::size_t i = 1; i < intervals; ++i) {
+            if (i % 256 == 0 && check) {
+                check();
+            }
+            primitive.samples.push_back(poseAtDistance(primitive.samples.back(), curvature, signed_step));
+        }
+        primitive.samples.push_back(end_pose);
+        if (sameSamplePose(primitive.samples[intervals / 2], half_pose) &&
+            samplesRespectMotionLimit(primitive, curvature, corners, radius, max_body_point_motion, check)) {
             return primitive;
         }
     }

@@ -2,8 +2,7 @@
 
 ## 验证基线
 
-<!-- [Antigravity handoff]: Antigravity added this 2026-12-01 baseline summary after taking over Codex's uncommitted C1/I1-I4 code/tests and completing the full verification gate (commit b2ec0e5). -->
-2026-12-01 在 `5ccfacf` 基线上完成全分支审查修复波次，解决 C1（车身尺寸与安全余量先在补偿扩展精度下求和再向外取整，避免 `double` 向内舍入漏判接触）、I1（碰撞接口对输入及原语航向角执行 `normalizeAngle` 规范化）、I2（路径重建与统计检查累积弧长及倒车距离的有限性与严格递增，不可表示时返回 `INTERNAL_ERROR` 与空路径）、I3（单步原语因局部坐标/精度不可表示抛出的 `UnrepresentableMotion` 由规划器跳过而不丢弃队列中的可行路径）、I4（采样与路径重建验证相邻导出位姿可由 `propagate` 重放）以及 `src/heuristic.cpp` 两处过时注释。在最终修改后的全套验收验证中，两次 Debug CTest 均为 12/12（47.35 s、46.24 s），Release CTest 为 12/12（12.96 s）；`test_scenarios --audit` 全部 12 组场景状态及非耗时统计与基线一致，8 个成功用例及其重复运行均通过独立扫掠复核；独立 README 公开 API 示例编译并运行通过；障碍与欧氏 Demo 分别输出 `SUCCESS heuristic=obstacle path_points=253 expanded_nodes=4958` 和 `SUCCESS heuristic=euclidean path_points=267 expanded_nodes=8077`；Python 可视化测试 21/21 通过，无界面 `--show-footprints` 成功生成非空 PNG。
+2026-12-01 在 `5ccfacf` 基线上完成全分支审查与复审修复，依次解决 C1（车身尺寸与安全余量先在补偿扩展精度下求和再向外取整，避免 `double` 向内舍入漏判接触）、I1（碰撞接口对输入及原语航向角执行 `normalizeAngle` 规范化）、I2（路径重建与统计检查累积弧长有限且严格递增、倒车距离保持有限，不可表示时返回 `INTERNAL_ERROR` 与空路径）、I3（单步原语因局部坐标/精度不可表示抛出的 `UnrepresentableMotion` 由规划器跳过而不丢弃队列中的可行路径，且全局采样容量下限优先于单步航向溢出检查）、I4（采样与路径重建验证相邻导出位姿可由 `propagate` 重放，并在最多 16 次偶数细分中结合等分采样与逐段推进回退以覆盖平移大地图场景）、公开 `footprintRadius()` 与向外舍入角点包络一致，以及 `src/heuristic.cpp` 两处过时注释。在最终修改后的全套验收验证中，聚焦 Release CTest（`motion_model`、`collision_checker`、`planner`）为 3/3（0.18 s），两次完整 Debug CTest 均为 12/12（47.81 s、46.06 s），Release CTest 为 12/12（13.52 s）；`test_scenarios --audit` 全部 12 组场景状态及非耗时统计与基线一致，8 个成功用例及其重复运行均通过独立扫掠复核；独立 README 公开 API 示例编译并运行通过；障碍与欧氏 Demo 分别输出 `SUCCESS heuristic=obstacle path_points=253 expanded_nodes=4958` 和 `SUCCESS heuristic=euclidean path_points=267 expanded_nodes=8077`；Python 可视化测试 21/21 通过，无界面 `--show-footprints` 成功生成非空 PNG（94K）。
 
 2026-11-30 以 `650d1e1` 为基线复核栅格坐标一致性。分辨率为 0.19、原点为 −2.57 时，车头到达公开栅格线 x=1024，位姿和原语均判为碰撞；前进距离从 0.125 缩短至 0.0625 后均可通过。独立的公开规划器用例分别返回 `GOAL_IN_COLLISION`（空路径）和 `SUCCESS`（3 个点）。在精确边界为 −256 的斜穿用例中，较短原语也通过。仅使用普通乘加会漏掉 −256 处的碰撞，仅使用扩展精度 FMA 会漏掉 x=1024 的接触。
 
@@ -117,7 +116,7 @@ test -s build/demo-output/footprints.png
 | D 窄 | 欧氏 | `NO_PATH_FOUND` | 3742.60677 | 0 | 0 | 65,964 | 0 | 0 | 0 | 0 | 空路径 |
 | E | 欧氏 | `NO_PATH_FOUND` | 11265.3534 | 0 | 0 | 192,904 | 0 | 0 | 0 | 0 | 空路径 |
 
-每种模式的六个用例均得到预期状态，其中四个可达用例返回成功。两个窄通道用例和欧氏模式的 E 用尽队列。障碍模式下的 E 由连通性检查提前结束。与基线对照，D 窄的两种模式各少扩展 1 个节点，欧氏模式的 E 少扩展 18 个节点。八条成功路径逐点比较坐标、航向、行驶方向、转向角及累积弧长，全部一致。
+每种模式的六个用例均得到预期状态，其中四个可达用例返回成功。两个窄通道用例和欧氏模式的 E 用尽队列。障碍模式下的 E 由连通性检查提前结束。与 `363c72c` 基线对照，D 窄的两种模式各少扩展 1 个节点，欧氏模式的 E 少扩展 18 个节点。八条成功路径逐点比较坐标、航向、行驶方向、转向角及累积弧长，全部一致。
 
 所有成功结果先由场景测试复核终点容差、逐段运动学、车身扫掠采样和统计。独立复核从公开的路径和地图数据积分每段圆弧，坐标与航向容差为 `1e-10`。它将弧段划成至多 0.005 m 的子段，以中点处车身矩形加上 $(1+|\kappa|\rho)\times\text{子段弧长}/2$ 的位移界及 `1e-10 m` 的数值余量包住每段扫掠，再将矩形依次沿各占用格的四条边裁剪，检查无重叠且全部在地图内。八个成功用例的首次及重复路径均通过。复核还使用一条起点、中点和终点均无碰撞的合成弧段，确认能够检出它在采样区间内经过的障碍。[独立圆弧与扫掠实现](../tests/scenario_sweep.hpp)
 
@@ -135,7 +134,6 @@ cmake --build build/scenario-audit --target test_scenarios
 
 ## 规划状态覆盖
 
-<!-- [Antigravity handoff]: Antigravity updated START_IN_COLLISION / INTERNAL_ERROR descriptions, status-branch prose, and shifted #L line anchors below to match Codex's b2ec0e5 fixes. -->
 | `PlanStatus` | 直接验证 |
 | --- | --- |
 | `SUCCESS` | 空旷、绕行、倒车、宽通道成功。[场景测试](../tests/test_scenarios.cpp) |
@@ -157,9 +155,9 @@ cmake --build build/scenario-audit --target test_scenarios
 - [x] 核心库不依赖 ROS。[核心库目标与依赖](../CMakeLists.txt#L5) · [独立 Demo 实测](#构建公开-api-与-demo)
 - [x] 地图坐标转换通过测试。[worldToGrid 与 gridToWorld 测试](../tests/test_grid_map.cpp)
 - [x] 车辆运动学模型通过测试。[车辆几何、直线及圆弧测试](../tests/test_motion_model.cpp#L39)
-- [x] 前进与倒车均能正确传播状态。[双向直线与圆弧传播测试](../tests/test_motion_model.cpp#L86) · [倒车场景](#综合场景)
+- [x] 前进与倒车均能正确传播状态。[双向直线与圆弧传播测试](../tests/test_motion_model.cpp#L93) · [倒车场景](#综合场景)
 - [x] 碰撞检测考虑车身尺寸。[车身角点碰撞测试](../tests/test_collision_checker.cpp#L24) · [两种通道宽度](#综合场景)
-- [x] 运动原语中间轨迹参与碰撞检查。[单格墙](../tests/test_planner.cpp#L264) · [对角墙](../tests/test_planner.cpp#L736) · [弯道安全余量与边界](../tests/test_collision_checker.cpp#L298)
+- [x] 运动原语中间轨迹参与碰撞检查。[单格墙](../tests/test_planner.cpp#L264) · [对角墙](../tests/test_planner.cpp#L748) · [弯道扫掠](../tests/test_collision_checker.cpp#L364) · [安全余量与边界](../tests/test_collision_checker.cpp#L298)
 - [x] Hybrid A* 能够完成基本路径搜索。[基本搜索测试](../tests/test_planner.cpp#L134) · [场景 A](#综合场景)
 - [x] 代价函数包含已设计的代价项。[转移代价测试](../tests/test_state_cost.cpp#L155)
 - [x] 搜索状态键能够正确处理动作历史。[方向和转向历史测试](../tests/test_state_cost.cpp#L126)

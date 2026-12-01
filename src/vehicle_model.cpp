@@ -93,7 +93,10 @@ std::array<Point2D, 4> localFootprint(const VehicleModel& vehicle, double safety
 
 double footprintRadius(const VehicleModel& vehicle, double safety_margin)
 {
-    return roundExtentUp(detail::footprintExtents(vehicle, safety_margin).radius());
+    const auto extents = detail::footprintExtents(vehicle, safety_margin);
+    const long double longitudinal = std::max(roundExtentUp(extents.rear), roundExtentUp(extents.front));
+    const long double lateral = roundExtentUp(extents.side);
+    return roundExtentUp(std::hypot(longitudinal, lateral));
 }
 
 }  // namespace hybrid_astar

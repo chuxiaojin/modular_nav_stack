@@ -81,6 +81,13 @@ void testRearAxleFootprintAndRadius()
     auto long_tail = vehicle;
     long_tail.rear_overhang = 4.5;
     CHECK_NEAR(footprintRadius(long_tail, 0.5), std::sqrt(26.0), 1e-12);
+
+    const VehicleModel edge_vehicle{1, 2, 0, 0, 0.5};
+    const double tiny_margin = std::ldexp(1.0, -55);
+    const double public_radius = footprintRadius(edge_vehicle, tiny_margin);
+    for (const auto& corner : localFootprint(edge_vehicle, tiny_margin)) {
+        CHECK(public_radius >= std::hypot(corner.x, corner.y));
+    }
 }
 
 void testStraightAndQuarterCirclePropagation()
@@ -184,6 +191,43 @@ void testRoundedSamplesPreserveOutgoingArcContinuity()
     }
 }
 
+void testTranslatedTwentyKilometerTenIntervalWitness()
+{
+    const VehicleModel body{1, 0.6, 0.2, 0.2, 0.5};
+    const Pose2D start{20004.0, 4.0, 0.4};
+    const Pose2D expected_half = propagate(start, forward, 0.0, 0.25, body);
+    const Pose2D expected_end = propagate(start, forward, 0.0, 0.5, body);
+    for (const double cap : {0.1, 0.06}) {
+        const auto straight = samplePrimitive(start, forward, 0.0, 0.5, body, cap);
+        CHECK(straight.samples.size() == 11);
+        CHECK(straight.samples.front() == start);
+        CHECK(straight.samples[5] == expected_half);
+        CHECK(straight.samples.back() == expected_end);
+        const double step = straight.arc_length / static_cast<double>(straight.samples.size() - 1);
+        for (std::size_t i = 1; i < straight.samples.size(); ++i) {
+            checkPose(propagate(straight.samples[i - 1], straight.direction,
+                                straight.steering_angle, step, body),
+                      straight.samples[i], 1e-12);
+            CHECK(std::hypot(straight.samples[i].x - straight.samples[i - 1].x,
+                             straight.samples[i].y - straight.samples[i - 1].y) <= cap);
+        }
+    }
+
+    for (const double steering : {-0.5, -0.25, 0.25, 0.5}) {
+        const auto curved = samplePrimitive(start, forward, steering, 0.5, body, 0.1);
+        CHECK(curved.samples.front() == start);
+        CHECK(curved.samples.back() == propagate(start, forward, steering, 0.5, body));
+        checkPose(curved.samples[curved.samples.size() / 2],
+                  propagate(start, forward, steering, 0.25, body), 1e-12);
+        const double step = curved.arc_length / static_cast<double>(curved.samples.size() - 1);
+        for (std::size_t i = 1; i < curved.samples.size(); ++i) {
+            checkPose(propagate(curved.samples[i - 1], curved.direction,
+                                curved.steering_angle, step, body),
+                      curved.samples[i], 1e-12);
+        }
+    }
+}
+
 void testUnrepresentableSamplingJumpIsRejected()
 {
     constexpr Pose2D start{0x1p53, 0, 0};
@@ -246,6 +290,7 @@ int main()
         testSampleCoordinateOverflowIsRejected();
         testPropagatedCoordinateOverflowIsRejected();
         testRoundedSamplesPreserveOutgoingArcContinuity();
+        testTranslatedTwentyKilometerTenIntervalWitness();
         testUnrepresentableSamplingJumpIsRejected();
         testSampleStartYawIsCanonical();
         testVehicleValidation();

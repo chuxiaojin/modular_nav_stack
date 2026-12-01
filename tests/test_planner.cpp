@@ -698,6 +698,18 @@ void testInternalSamplingFailureDoesNotEscapePlan()
     CHECK(result.status == PlanStatus::INTERNAL_ERROR);
     checkFailure(result);
     CHECK(result.expanded_nodes == 1);
+
+    // Direction-independent capacity failure must still surface even when all steering
+    // actions would overflow heading change on an extremely short wheelbase.
+    const GridMap local_map(40, 40, 0.5, 0, 0, std::vector<CellState>(1600, CellState::Free));
+    const VehicleModel tiny_wheelbase{1e-310, 0.6, 0.2, 0.2, 0.5};
+    config.steering_fractions = {1};
+    config.primitive_length = 0.5;
+    config.position_tolerance = 0.01;
+    const auto masked = HybridAStarPlanner(config, tiny_wheelbase).plan(local_map, {4, 4, 0}, {4.5, 4, 0});
+    CHECK(masked.status == PlanStatus::INTERNAL_ERROR);
+    checkFailure(masked);
+    CHECK(masked.expanded_nodes == 1);
 }
 
 void testObstacleGuidanceReducesExpansionsOnWallMap()
@@ -760,6 +772,37 @@ void testDiagonalWallBetweenPrimitiveSamples()
     scenario_test::sweep::checkPath(result, opening, tiny, config);
 }
 
+void testTranslatedTwentyKilometerStraightMove()
+{
+    const VehicleModel body{1, 0.6, 0.2, 0.2, 0.5};
+    PlannerConfig config;
+    config.steering_fractions = {0};
+    config.position_tolerance = 0.01;
+    config.max_expansions = 10;
+
+    const GridMap map_20km(40, 40, 0.5, 20000.0, 0.0, std::vector<CellState>(1600, CellState::Free));
+    const Pose2D start_20km{20004.0, 4.0, 0.4};
+    const Pose2D goal_20km = propagate(start_20km, Direction::Forward, 0.0, 0.5, body);
+    for (const double cap : {0.1, 0.06}) {
+        config.max_body_point_motion = cap;
+        const auto result = HybridAStarPlanner(config, body).plan(map_20km, start_20km, goal_20km);
+        CHECK(result.success());
+        CHECK(result.expanded_nodes == 1);
+        CHECK(result.path.size() == 11);
+        checkSampledSegments(result.path, body);
+        scenario_test::sweep::checkPath(result, map_20km, body, config);
+    }
+
+    const GridMap local_map(40, 40, 0.5, 0.0, 0.0, std::vector<CellState>(1600, CellState::Free));
+    const Pose2D start_local{4.0, 4.0, 0.4};
+    const Pose2D goal_local = propagate(start_local, Direction::Forward, 0.0, 0.5, body);
+    config.max_body_point_motion = 0.1;
+    const auto control = HybridAStarPlanner(config, body).plan(local_map, start_local, goal_local);
+    CHECK(control.success());
+    CHECK(control.expanded_nodes == 1);
+    checkSampledSegments(control.path, body);
+}
+
 }  // namespace
 
 int main()
@@ -776,6 +819,7 @@ int main()
                            testRootActionHasNoGearOrSteeringChangeCost,
                            testRejectsPrimitiveThatCrossesOccupiedCell, testThinWallAndCoarseSamplingBound,
                            testDiagonalWallBetweenPrimitiveSamples,
+                           testTranslatedTwentyKilometerStraightMove,
                            testRejectsUnsupportedHeuristic,
                            testObstacleGuidanceReducesExpansionsOnWallMap,
                            testInvalidPosesPrecedeCollisionAndTimeout, testInvalidVehicleFailsBeforeEndpointChecks,
